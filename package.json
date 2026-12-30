@@ -1,0 +1,8 @@
+{
+  "name": "pickleball-scorekeeper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pickleball doubles game log: timer, scores and records.",
+  "type": "module",
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
