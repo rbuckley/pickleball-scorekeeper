@@ -77,9 +77,7 @@ input:not([type=file]), select { background: #fff; color: var(--ink); border: 1p
 .half { display: grid; grid-template-columns: 15fr 7fr; min-width: 0; }
 .half-1 { grid-template-columns: 7fr 15fr; }
 .half-1 .kitchen { order: -1; border-width: 0 3px 0 0; }
-.kitchen { background: var(--kitchen); border: solid #fff; border-width: 0 0 0 3px; display: grid; place-items: center; overflow: hidden; }
-.kitchen span { writing-mode: vertical-rl; font: 600 15px/1 var(--score); }
-.half-0 .kitchen span { transform: rotate(180deg); }
+.kitchen { background: var(--kitchen); border: solid #fff; border-width: 0 0 0 3px; }
 .boxes { display: grid; grid-template-rows: 1fr 1fr; min-width: 0; }
 .box { display: grid; place-items: center; padding: 6px; min-width: 0; }
 .box + .box { border-top: 3px solid #fff; }
@@ -161,7 +159,6 @@ thead th { color: var(--dim); font-size: 13px; font-weight: 600; white-space: no
   .surface { aspect-ratio: 44 / 20; }
   .lead.only .surface { aspect-ratio: auto; min-height: 180px; }
   .name, .unknown { font-size: 48px; }
-  .kitchen span { font-size: 20px; }
   .wins { font-size: 24px; }
   .balls i { width: 20px; height: 20px; }
   .clock { font-size: 150px; }

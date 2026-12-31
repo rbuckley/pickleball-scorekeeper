@@ -133,7 +133,7 @@ function court(sides, under = null) {
     h('div', { className: 'surface' }, sides.map((boxes, t) =>
       h('div', { className: `half half-${t}` },
         h('div', { className: 'boxes' }, boxes.map(b => h('div', { className: 'box' }, b))),
-        h('div', { className: 'kitchen', 'aria-hidden': 'true' }, h('span', {}, 'Kitchen'))))),
+        h('div', { className: 'kitchen' })))),
     under && h('div', { className: 'under' }, under));
 }
 
