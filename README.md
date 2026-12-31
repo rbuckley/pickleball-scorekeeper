@@ -11,7 +11,7 @@ works offline once loaded.
 - **Team draw**: four players split into teams three ways. The draw is random
   among the splits with the fewest games this calendar year, and never repeats
   the teams played last. A session left open ends after six quiet hours.
-- **Stats**: averages, this year's team rotation, and win/loss, win % and
+- **Stats**: for all locations or one: averages, this year's team rotation, and win/loss, win % and
   average margin for each player and pair.
 - **Games**: every game, with edit and delete, plus backup and restore.
 

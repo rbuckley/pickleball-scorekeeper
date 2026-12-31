@@ -107,7 +107,13 @@ const errors = [];
   await Promise.all([a.games(3), z.b('Games').click().then(() => z.games(3))]);
   await a.shot(4);
   await a.b('Stats').click();
-  assert.equal(await a.page.locator('table').nth(1).locator('tbody tr').count(), 4);
+  assert.equal(await a.page.locator('table').first().locator('tbody tr').count(), 4);
+  const count = () => a.page.locator('.tile dd').first().textContent();
+  assert.equal(await count(), '3');
+  await a.page.getByLabel('Location').selectOption('Palm Springs');
+  await a.page.getByText('No games here yet.').waitFor();
+  await a.page.getByLabel('Location').selectOption('LA Fenix');
+  assert.equal(await count(), '2');   // the older game has no location
   await a.shot(5);
 
   // Correct the teams of a saved game.

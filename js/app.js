@@ -17,6 +17,7 @@ let account = '';
 let offline = false;
 let tab = 'play';
 let startAt = '';     // location picked for the next session, before it starts
+let statsAt = '';     // location the stats are limited to, or '' for all
 let editing = null;   // draft copy of a saved game being corrected
 
 // --- helpers ---------------------------------------------------------------
@@ -191,24 +192,29 @@ function resultForm(draft, saveLabel, onSave, picker = []) {
 // --- stats -----------------------------------------------------------------
 function statsView() {
   if (!data.games.length) return [h('h1', {}, 'Stats'), h('p', { className: 'hint' }, 'Finish a game to see stats.')];
-  const s = summary(data.games);
+  const games = statsAt ? data.games.filter(g => g.location === statsAt) : data.games;
+  const s = summary(games);
   const tile = (label, value) => h('div', { className: 'tile' }, h('dt', {}, label), h('dd', {}, value));
   return [
     h('h1', {}, 'Stats'),
-    h('dl', { className: 'tiles' },
+    h('label', { className: 'location' }, 'Location',
+      h('select', { 'data-field': 'location', onchange: e => { statsAt = e.target.value; render(); } },
+        [{ id: '', name: 'All locations' }, ...locations].map(l => h('option', { value: l.id, selected: l.id === statsAt }, l.name)))),
+    ...(games.length ? [h('dl', { className: 'tiles' },
       tile('Games played', String(s.games)),
       tile('Average length', formatClock(s.avgLength)),
       tile('Average winning score', one(s.avgWinning)),
       tile('Average losing score', one(s.avgLosing))),
+    recordTable('Players', 'Player', playerRecords(games)),
+    recordTable('Teams', 'Team', teamRecords(games))] : [h('p', { className: 'hint' }, 'No games here yet.')]),
     balanceView(),
-    recordTable('Players', 'Player', playerRecords(data.games)),
-    recordTable('Teams', 'Team', teamRecords(data.games)),
   ];
 }
 
 function balanceView() {
   const year = new Date().getFullYear();
-  return h('section', {}, h('h2', {}, `Team rotation in ${year}`), h('table', {},
+  return h('section', {}, h('h2', {}, `Team rotation in ${year}`),
+    h('p', { className: 'hint' }, 'Counts games at every location.'), h('table', {},
     h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Teams'), h('th', { scope: 'col' }, 'Games'))),
     h('tbody', {}, pairingCounts(data.games, rosterIds, year).map(p => h('tr', {},
       h('th', { scope: 'row' }, `${teamName(p.teams[0])} vs ${teamName(p.teams[1])}`),
