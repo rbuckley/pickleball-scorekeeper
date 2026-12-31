@@ -1,6 +1,6 @@
 import {
-  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, ratings, draftToGame, gameToDraft, winnerOf,
-  toDocs, summary, playerRecords, teamRecords, normalize, merge, formatClock,
+  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, yearOf, draftToGame, gameToDraft, winnerOf,
+  toDocs, summary, teamRecords, normalize, merge, formatClock,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
 import { roster } from './roster.js';
@@ -17,6 +17,7 @@ let account = '';
 let offline = false;
 let tab = 'play';
 let startAt = '';     // location picked for the next session, before it starts
+let statsYear = null;  // null follows the calendar, 0 is all years
 let statsAt = '';     // location the stats are limited to, or '' for all
 let editing = null;   // draft copy of a saved game being corrected
 
@@ -192,39 +193,50 @@ function resultForm(draft, saveLabel, onSave, picker = []) {
 // --- stats -----------------------------------------------------------------
 function statsView() {
   if (!data.games.length) return [h('h1', {}, 'Stats'), h('p', { className: 'hint' }, 'Finish a game to see stats.')];
-  const games = statsAt ? data.games.filter(g => g.location === statsAt) : data.games;
+  const thisYear = new Date().getFullYear();
+  const year = statsYear ?? thisYear;   // 0 is all years
+  const years = [...new Set([thisYear, ...data.games.map(yearOf)])].sort((a, b) => b - a);
+  const games = data.games.filter(g => (!year || yearOf(g) === year) && (!statsAt || g.location === statsAt));
   const s = summary(games);
   const tile = (label, value) => h('div', { className: 'tile' }, h('dt', {}, label), h('dd', {}, value));
+  const filter = (label, field, options, value, onPick) => h('label', { className: 'location' }, label,
+    h('select', { 'data-field': field, onchange: e => { onPick(e.target.value); render(); } },
+      options.map(o => h('option', { value: String(o.id), selected: o.id === value }, o.name))));
   return [
     h('h1', {}, 'Stats'),
-    rankingView(),
-    h('label', { className: 'location' }, 'Location',
-      h('select', { 'data-field': 'location', onchange: e => { statsAt = e.target.value; render(); } },
-        [{ id: '', name: 'All locations' }, ...locations].map(l => h('option', { value: l.id, selected: l.id === statsAt }, l.name)))),
-    ...(games.length ? [h('dl', { className: 'tiles' },
-      tile('Games played', String(s.games)),
-      tile('Average length', formatClock(s.avgLength)),
-      tile('Average winning score', one(s.avgWinning)),
-      tile('Average losing score', one(s.avgLosing))),
-    recordTable('Players', 'Player', playerRecords(games)),
-    recordTable('Teams', 'Team', teamRecords(games))] : [h('p', { className: 'hint' }, 'No games here yet.')]),
-    balanceView(),
+    h('div', { className: 'filters' },
+      filter('Year', 'year', [...years.map(y => ({ id: y, name: String(y) })), { id: 0, name: 'All years' }], year, v => { statsYear = Number(v); }),
+      filter('Location', 'location', [{ id: '', name: 'All locations' }, ...locations], statsAt, v => { statsAt = v; })),
+    ...(games.length ? [
+      standingsView(games),
+      h('dl', { className: 'tiles' },
+        tile('Games played', String(s.games)),
+        tile('Average length', formatClock(s.avgLength)),
+        tile('Average winning score', one(s.avgWinning)),
+        tile('Average losing score', one(s.avgLosing))),
+      teamsTable(teamRecords(games)),
+    ] : [h('p', { className: 'hint' }, 'No games here yet.')]),
+    balanceView(year || thisYear),
   ];
 }
 
-function rankingView() {
-  const signed = n => (n === null ? '–' : n > 0 ? `+${n}` : String(n).replace('-', '−'));
-  return h('section', {}, h('h2', {}, 'Player rankings'), h('table', {},
-    h('thead', {}, h('tr', {}, ['Player', 'Rating', 'Last game'].map(t => h('th', { scope: 'col' }, t)))),
-    h('tbody', {}, ratings(data.games, data.players).map(r => h('tr', {},
+const signed = n => (n > 0 ? `+${n.toFixed(1)}` : n.toFixed(1).replace('-', '−'));
+
+function standingsView(games) {
+  const played = new Set(games.flatMap(g => g.teams.flat()));
+  const players = data.players.filter(p => rosterIds.includes(p.id) || played.has(p.id));
+  return h('section', {}, h('h2', {}, 'Standings'), h('table', {},
+    h('thead', {}, h('tr', {}, ['Player', 'Pts', 'W–L', 'Rally', 'Avg margin'].map(t => h('th', { scope: 'col' }, t)))),
+    h('tbody', {}, standings(games, players).map(r => h('tr', {},
       h('th', { scope: 'row' }, `${r.rank}. ${nameOf(r.id)}`),
-      h('td', {}, String(r.rating)),
-      h('td', {}, signed(r.change)))))),
-  h('p', { className: 'hint' }, 'Everyone starts at 1500. Beating a stronger team, or winning by more, earns more points. Counts every game at every location.'));
+      h('td', {}, String(r.points)),
+      h('td', {}, `${r.points}–${r.losses}`),
+      h('td', {}, one(r.rally)),
+      h('td', {}, r.margin === null ? '–' : signed(r.margin)))))),
+  h('p', { className: 'hint' }, 'A win is 1 point. Rally breaks ties: each game is worth 50 for a win plus 50 × your share of the points, averaged.'));
 }
 
-function balanceView() {
-  const year = new Date().getFullYear();
+function balanceView(year) {
   return h('section', {}, h('h2', {}, `Team rotation in ${year}`),
     h('p', { className: 'hint' }, 'Counts games at every location.'), h('table', {},
     h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Teams'), h('th', { scope: 'col' }, 'Games'))),
@@ -233,10 +245,9 @@ function balanceView() {
       h('td', {}, String(p.games)))))));
 }
 
-function recordTable(title, first, rows) {
-  const signed = n => (n > 0 ? `+${n.toFixed(1)}` : n.toFixed(1).replace('-', '−'));
-  return h('section', {}, h('h2', {}, title), h('table', {},
-    h('thead', {}, h('tr', {}, [first, 'W–L', 'Win %', 'Avg margin'].map(t => h('th', { scope: 'col' }, t)))),
+function teamsTable(rows) {
+  return h('section', {}, h('h2', {}, 'Teams'), h('table', {},
+    h('thead', {}, h('tr', {}, ['Team', 'W–L', 'Win %', 'Avg margin'].map(t => h('th', { scope: 'col' }, t)))),
     h('tbody', {}, rows.map(r => h('tr', {},
       h('th', { scope: 'row' }, teamName(r.ids)),
       h('td', {}, `${r.wins}–${r.losses}`),
@@ -414,7 +425,7 @@ function adopt(next) {
   render();
   const field = typing && view.querySelector(`[data-field="${typing.dataset.field}"]`);
   if (!field) return;
-  if (!/^(score|location)/.test(field.dataset.field)) field.value = typing.value;
+  if (!/^(score|location|year)/.test(field.dataset.field)) field.value = typing.value;
   field.focus();
 }
 

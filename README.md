@@ -11,11 +11,10 @@ works offline once loaded.
 - **Team draw**: four players split into teams three ways. The draw is random
   among the splits with the fewest games this calendar year, and never repeats
   the teams played last. A session left open ends after six quiet hours.
-- **Stats**: for all locations or one: averages, this year's team rotation, and win/loss, win % and
-  average margin for each player and pair.
-- **Player rankings**: an Elo rating replayed from all games. Everyone starts at
-  1500 and a team is rated at its average. Partners gain or lose the same:
-  32 x sqrt(margin / 5) x (1 - the winners' expected chance of winning).
+- **Stats**: for one year (this one by default) or all, and one location or all.
+  Standings give each winner 1 point. Rally breaks ties: a game is worth 50 for
+  a win plus 50 x your team's share of the points, averaged over your games.
+  Equal results share a rank. Also averages, team records and team rotation.
 - **Games**: every game, with edit and delete, plus backup and restore.
 
 ## Where games are stored

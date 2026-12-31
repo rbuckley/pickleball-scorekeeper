@@ -111,15 +111,24 @@ const errors = [];
   const ranking = p => p.page.locator('table').first().innerText();
   const ranked = await ranking(a);
   assert.match(ranked, /1\. /);
+  assert.match(ranked, /Rally/);
   await z.b('Stats').click();
   assert.equal(await ranking(z), ranked);
   const count = () => a.page.locator('.tile dd').first().textContent();
+  assert.equal(await count(), '2');   // the 1970 game is not this year's
+  await a.page.getByLabel('Year').selectOption('All years');
   assert.equal(await count(), '3');
+  await a.page.getByLabel('Year').selectOption('1970');
+  assert.equal(await count(), '1');
+  await a.page.getByLabel('Year').selectOption('All years');
   await a.page.getByLabel('Location').selectOption('Palm Springs');
   await a.page.getByText('No games here yet.').waitFor();
   await a.page.getByLabel('Location').selectOption('LA Fenix');
   assert.equal(await count(), '2');   // the older game has no location
-  assert.equal(await ranking(a), ranked);   // the filter doesn't change ratings
+  await a.page.getByLabel('Location').selectOption('South Bay Tennis Center');
+  await a.shot(7);
+  await a.page.getByLabel('Location').selectOption('LA Fenix');
+  assert.equal(await ranking(a), ranked);
   await a.shot(5);
 
   // Correct the teams of a saved game.

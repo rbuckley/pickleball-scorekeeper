@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  emptyData, newDraft, nameProblem, draftProblem, summary, playerRecords, teamRecords,
+  emptyData, newDraft, nameProblem, draftProblem, summary, teamRecords,
   normalize, merge, formatClock, toDocs, fromDocs, changes, draftToGame, gameToDraft,
-  drawTeams, pairingCounts, sessionIsOver, applyRoster, ratings, START_RATING,
+  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -22,11 +22,6 @@ test('summary averages', () => {
   assert.equal(s.avgWinning, 34 / 3);
   assert.equal(s.avgLosing, 8);
   assert.equal(summary([]).avgLength, null);
-});
-
-test('player records', () => {
-  const by = Object.fromEntries(playerRecords(games).map(r => [r.ids[0], [r.wins, r.losses, r.diff]]));
-  assert.deepEqual(by, { a: [2, 1, 6], b: [1, 2, 2], c: [2, 1, -2], d: [1, 2, -6] });
 });
 
 test('team records ignore partner order and side', () => {
@@ -167,41 +162,28 @@ test('players added by hand become the roster player of the same name', () => {
   assert.deepEqual(applyRoster(data, roster), data);
 });
 
-const rated = list => Object.fromEntries(ratings(list, players).map(r => [r.id, r.rating]));
-
-test('ratings: first game, margins and ties', () => {
-  assert.deepEqual(rated([game('1', 'ab', 'cd', [11, 6])]), { a: 1516, b: 1516, c: 1484, d: 1484 });
-  assert.ok(rated([game('1', 'ab', 'cd', [11, 0])]).a > 1516);
-  assert.ok(rated([game('1', 'ab', 'cd', [11, 9])]).a < 1516);
-  assert.deepEqual(ratings([], players).map(r => [r.rating, r.change, r.rank]), Array(4).fill([START_RATING, null, 1]));
-  assert.deepEqual(ratings([game('1', 'ab', 'cd', [11, 6])], players).map(r => r.rank), [1, 1, 3, 3]);
+test('Rally: 11-10 is worth 76.2 to the winners and 23.8 to the losers', () => {
+  const rows = standings([game('1', 'ab', 'cd', [11, 10])], players);
+  assert.deepEqual(rows.map(r => [r.id, r.points, r.rally.toFixed(1), r.rank]),
+    [['a', 1, '76.2', 1], ['b', 1, '76.2', 1], ['c', 0, '23.8', 3], ['d', 0, '23.8', 3]]);
+  assert.equal(standings([game('1', 'ab', 'cd', [11, 0])], players)[0].rally, 100);
 });
 
-test('ratings: an upset earns more than an expected win', () => {
-  const lead = [0, 1, 2, 3].map(i => game(`l${i}`, 'ab', 'cd', [11, 6], 1, i));
-  const change = last => ratings([...lead, last], players)[0].change;
-  assert.ok(Math.abs(change(game('z', 'cd', 'ab', [11, 6], 1, 9))) > Math.abs(change(game('z', 'ab', 'cd', [11, 6], 1, 9))));
+test('standings: points first, then Rally, whatever order games come in', () => {
+  // a, b and c win twice and are split by Rally; d never wins.
+  const list = [game('1', 'ab', 'cd', [11, 9]), game('2', 'ac', 'bd', [11, 2]), game('3', 'ad', 'bc', [11, 9])];
+  list[2].score = [9, 11];   // b and c beat a and d
+  const rows = standings(list, players);
+  assert.deepEqual(rows.map(r => r.points), [2, 2, 2, 0]);
+  assert.deepEqual(rows.map(r => r.id).slice(3), ['d']);
+  assert.ok(rows[0].rally >= rows[1].rally && rows[1].rally >= rows[2].rally);
+  assert.deepEqual(standings([...list].reverse(), players), rows);
+  // More wins beats a better Rally.
+  const s = standings([game('1', 'ab', 'cd', [11, 10]), game('2', 'ac', 'bd', [11, 10]), game('3', 'bd', 'ac', [11, 0])], players);
+  const by = Object.fromEntries(s.map(r => [r.id, r]));
+  assert.ok(by.a.points > by.c.points && by.a.rank < by.c.rank);
 });
 
-test('ratings go by when games were played, not the order they arrive', () => {
-  const list = games.map((g, i) => ({ ...g, start: i }));
-  assert.deepEqual(rated([...list].reverse()), rated(list));
-});
-
-test('ratings find the real order over a year of rotation', () => {
-  const skill = { a: 300, b: 100, c: -100, d: -300 };
-  let right = 0;
-  for (let run = 0; run < 40; run++) {
-    const log = [];
-    for (let i = 0; i < 180; i++) {
-      const teams = drawTeams(log, ids, i * 1000);
-      const s = t => (skill[t[0]] + skill[t[1]]) / 2;
-      const p = 1 / (1 + 10 ** ((s(teams[1]) - s(teams[0])) / 400));
-      const lose = Math.floor(Math.random() * 10);
-      log.push(game(String(i), teams[0], teams[1], Math.random() < p ? [11, lose] : [lose, 11], 0, i * 1000));
-    }
-    const order = ratings(log, players).map(r => r.id);
-    if (order.indexOf('a') < order.indexOf('d')) right++;
-  }
-  assert.ok(right >= 36, `${right} of 40`);
+test('standings: nobody has played', () => {
+  assert.deepEqual(standings([], players).map(r => [r.points, r.rally, r.rank]), Array(4).fill([0, null, 1]));
 });

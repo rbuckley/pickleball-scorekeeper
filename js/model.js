@@ -79,7 +79,6 @@ function tally(games, keysOf) {
     .sort((a, b) => b.pct - a.pct || b.wins - a.wins || a.losses - b.losses || b.diff - a.diff);
 }
 
-export const playerRecords = games => tally(games, team => team.map(id => [id]));
 // Sorted ids, so Ann + Bo and Bo + Ann are the same team.
 export const teamRecords = games => tally(games, team => [[...team].sort()]);
 
@@ -216,7 +215,7 @@ const pairingKey = teams => teams.map(t => [...t].sort().join('+')).sort().join(
 export function pairingCounts(games, ids, year) {
   const count = new Map();
   for (const g of games) {
-    if (new Date(g.start).getFullYear() !== year) continue;
+    if (yearOf(g) !== year) continue;
     const key = pairingKey(g.teams);
     count.set(key, (count.get(key) ?? 0) + 1);
   }
@@ -259,30 +258,36 @@ export function applyRoster(data, roster) {
   return { ...data, players: [...roster.map(p => ({ ...p })), ...others], games, session: mapTeams(data.session), live: mapTeams(data.live) };
 }
 
-// --- ratings -----------------------------------------------------------------
-// Elo for doubles, replayed from every game so edits and deletions carry
-// through. A team is rated at its average, and partners gain or lose the same.
-export const START_RATING = 1500;
-const STEP = 32;          // most a five-point win can move a rating
-const USUAL_MARGIN = 5;   // bigger wins move ratings more, closer ones less
+// --- standings ---------------------------------------------------------------
+export const yearOf = game => new Date(game.start).getFullYear();
 
-export function ratings(games, players) {
-  const rows = new Map(players.map(p => [p.id, { id: p.id, rating: START_RATING, change: null }]));
-  const inOrder = [...games].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
-  for (const game of inOrder) {
-    const winners = game.teams[winnerOf(game)].map(id => rows.get(id));
-    const losers = game.teams[1 - winnerOf(game)].map(id => rows.get(id));
-    if ([...winners, ...losers].some(r => !r)) continue;   // unknown player
-    const gap = (losers[0].rating + losers[1].rating - winners[0].rating - winners[1].rating) / 2;
-    const expected = 1 / (1 + 10 ** (gap / 400));
-    const margin = Math.abs(game.score[0] - game.score[1]);
-    const move = STEP * Math.sqrt(margin / USUAL_MARGIN) * (1 - expected);
-    for (const r of winners) { r.rating += move; r.change = move; }
-    for (const r of losers) { r.rating -= move; r.change = -move; }
+// What a game is worth to a team: 50 for the win plus 50 x its share of all
+// points scored. The two teams always add up to 100.
+export function gameValue(game, side) {
+  return (winnerOf(game) === side ? 50 : 0) + (50 * game.score[side]) / (game.score[0] + game.score[1]);
+}
+
+// A win is one point for each winner. Rally, the average game value, breaks
+// ties; players level on both share a rank. `players` without games come last.
+export function standings(games, players) {
+  const rows = new Map(players.map(p => [p.id, { id: p.id, points: 0, losses: 0, value: 0, diff: 0 }]));
+  for (const game of games) {
+    game.teams.forEach((team, side) => {
+      for (const id of team) {
+        const row = rows.get(id);
+        if (!row) continue;
+        if (winnerOf(game) === side) row.points++; else row.losses++;
+        row.value += gameValue(game, side);
+        row.diff += game.score[side] - game.score[1 - side];
+      }
+    });
   }
-  // Rank on the rounded number people see, so equal ratings share a place.
-  const list = [...rows.values()]
-    .map(r => ({ ...r, rating: Math.round(r.rating), change: r.change === null ? null : Math.round(r.change) }))
-    .sort((a, b) => b.rating - a.rating);
-  return list.map(r => ({ ...r, rank: 1 + list.filter(q => q.rating > r.rating).length }));
+  // Rounding only absorbs floating-point noise, so equal results compare equal.
+  const list = [...rows.values()].map(({ value, diff, ...r }) => {
+    const played = r.points + r.losses;
+    return { ...r, games: played, rally: played ? Number((value / played).toFixed(9)) : null, margin: played ? diff / played : null };
+  });
+  const order = (a, b) => b.points - a.points || (b.rally ?? -1) - (a.rally ?? -1);
+  list.sort(order);
+  return list.map(r => ({ ...r, rank: 1 + list.filter(q => order(q, r) < 0).length }));
 }
