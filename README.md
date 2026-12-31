@@ -1,8 +1,8 @@
 # Pickleball Scorekeeper
 
-A doubles log for four regular players. **Start session** draws the teams and
-starts the first game. **Stop game**, enter the score, save, then **Start next
-game** with the same teams until **End session**. Static site, no build step,
+A doubles log for four regular players. **Start session** draws the teams.
+**Start next game** runs the clock; **Stop game**, enter the score, save, and
+repeat with the same teams until **End session**. Static site, no build step,
 works offline once loaded.
 
 - **Players** are fixed in `js/roster.js`. Rename there; never change an id.

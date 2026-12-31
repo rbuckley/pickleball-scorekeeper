@@ -56,6 +56,10 @@ const errors = [];
   await a.page.getByLabel('Location').selectOption('LA Fenix');
   await a.shot(0);
   await a.b('Start session').click();
+  await z.b('Start next game').waitFor();
+  assert.equal(await a.page.locator('#clock').count(), 0);   // no game running yet
+  await a.shot(8);
+  await a.b('Start next game').click();
   await z.page.locator('#clock').waitFor();
   assert.equal(await place(z), 'LA Fenix');
   const first = await a.teams();
@@ -98,6 +102,7 @@ const errors = [];
   await a.b('Start session').click();
   const pairs = t => [[t[0], t[1]], [t[2], t[3]]].map(p => p.sort().join('+')).sort().join(' ');
   assert.notEqual(pairs(await a.teams()), pairs(first));
+  await a.b('Start next game').click();
   await a.b('Discard game').click();
   await a.b('End session').click();
 

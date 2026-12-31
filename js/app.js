@@ -68,9 +68,9 @@ function playView() {
         const now = Date.now();
         data.session = { start: now, teams: drawTeams(data.games, rosterIds, now), location: startAt || place };
         startAt = '';
-        startGame();
+        update();
       }),
-      h('p', { className: 'hint' }, 'Draws new teams and starts the first game.'),
+      h('p', { className: 'hint' }, 'Draws new teams. The clock starts when you start a game.'),
       last && h('section', {}, h('h2', {}, 'Last game'), gameCard(last)),
     ];
   }
