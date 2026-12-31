@@ -14,7 +14,9 @@ works offline once loaded.
 - **Stats**: for one year (this one by default) or all, and one location or all.
   Standings give each winner 1 point. Rally breaks ties: a game is worth 50 for
   a win plus 50 x your team's share of the points, averaged over your games.
-  Equal results share a rank. Also averages, team records and team rotation.
+  Equal results share a rank. Also averages, team records, sessions and team
+  rotation. Sessions are worked out from the games: a new one starts when the
+  teams change or after six hours.
 - **Games**: every game, with edit and delete, plus backup and restore.
 
 ## Where games are stored

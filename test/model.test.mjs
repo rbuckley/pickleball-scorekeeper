@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, teamRecords,
   normalize, merge, formatClock, toDocs, fromDocs, changes, draftToGame, gameToDraft,
-  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings,
+  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings, groupSessions, sessionSummary, formatDuration,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -186,4 +186,27 @@ test('standings: points first, then Rally, whatever order games come in', () => 
 
 test('standings: nobody has played', () => {
   assert.deepEqual(standings([], players).map(r => [r.points, r.rally, r.rank]), Array(4).fill([0, null, 1]));
+});
+
+test('sessions are found from the games', () => {
+  const H = 60 * MIN;
+  const list = [
+    game('1', 'ab', 'cd', [11, 5], 10, 0),
+    game('2', 'dc', 'ab', [11, 9], 10, 15 * MIN),       // same teams, sides swapped
+    game('3', 'ab', 'cd', [11, 7], 15, 30 * MIN),
+    game('4', 'ac', 'bd', [11, 3], 20, 2 * H),          // new teams the same day
+    game('5', 'ac', 'bd', [3, 11], 10, 30 * H),         // same teams, another day
+  ];
+  const found = groupSessions([...list].reverse());
+  assert.deepEqual(found.map(s => s.games.map(g => g.id).join('')), ['123', '4', '5']);
+  assert.deepEqual(found.map(s => s.wins), [[2, 1], [1, 0], [0, 1]]);
+  assert.equal(found[0].end - found[0].start, 45 * MIN);
+  const s = sessionSummary(found);
+  assert.deepEqual([s.sessions, s.avgLength, s.avgGames, s.avgBreak], [3, 25 * MIN, 5 / 3, 5 * MIN]);
+  assert.equal(sessionSummary(groupSessions([list[3]])).avgBreak, null);
+  assert.equal(sessionSummary([]).avgLength, null);
+});
+
+test('duration format', () => {
+  assert.deepEqual([0, 45, 60, 95].map(m => formatDuration(m * MIN)), ['0 min', '45 min', '1 h', '1 h 35 min']);
 });

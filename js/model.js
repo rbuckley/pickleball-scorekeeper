@@ -152,6 +152,14 @@ export function merge(data, incoming) {
   return { data: { ...data, players, games }, added: added.length };
 }
 
+// 95 min -> '1 h 35 min'
+export function formatDuration(ms) {
+  const total = Math.round(ms / 60000);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return [h && `${h} h`, (m || !h) && `${m} min`].filter(Boolean).join(' ');
+}
+
 export function formatClock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const pad = n => String(n).padStart(2, '0');
@@ -241,6 +249,36 @@ export function sessionIsOver(data, now) {
   if (data.live) return false;
   const last = Math.max(data.session.start, ...sessionGames(data.games, data.session).map(g => g.end));
   return now - last > QUIET;
+}
+
+// Games don't record their session, but it shows: the teams change every
+// session, and a six-hour gap always ends one. Runs from the first game's start
+// to the last game's end.
+export function groupSessions(games) {
+  const list = [];
+  for (const game of [...games].sort((a, b) => a.start - b.start)) {
+    let s = list.at(-1);
+    if (!s || pairingKey(s.teams) !== pairingKey(game.teams) || game.start - s.end > QUIET) {
+      s = { start: game.start, end: game.end, teams: game.teams, games: [], wins: [0, 0], playing: 0 };
+      list.push(s);
+    }
+    s.games.push(game);
+    s.end = Math.max(s.end, game.end);
+    s.playing += game.end - game.start;
+    s.wins[s.teams[0].includes(game.teams[winnerOf(game)][0]) ? 0 : 1]++;
+    if (game.location) s.location = game.location;
+  }
+  return list;
+}
+
+export function sessionSummary(sessions) {
+  const breaks = sessions.flatMap(s => s.games.slice(1).map((g, i) => Math.max(0, g.start - s.games[i].end)));
+  return {
+    sessions: sessions.length,
+    avgLength: mean(sessions.map(s => s.end - s.start)),
+    avgGames: mean(sessions.map(s => s.games.length)),
+    avgBreak: mean(breaks),
+  };
 }
 
 // Fix the player list to the roster. Players added by hand before it existed

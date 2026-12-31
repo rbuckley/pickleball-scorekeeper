@@ -1,6 +1,6 @@
 import {
   emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, yearOf, draftToGame, gameToDraft, winnerOf,
-  toDocs, summary, teamRecords, normalize, merge, formatClock,
+  toDocs, summary, teamRecords, normalize, merge, formatClock, formatDuration, groupSessions, sessionSummary,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
 import { roster } from './roster.js';
@@ -65,7 +65,7 @@ function playView() {
   const table = thisYear.length > 0 && standingsView(thisYear, true);
 
   if (sessionIsOver(data, Date.now())) {
-    const last = data.games.at(-1);
+    const last = groupSessions(data.games).at(-1);
     // Wherever you last played, until someone picks another place.
     const place = startAt || data.games.findLast(g => locationName(g.location))?.location || locations[0].id;
     return columns([
@@ -81,7 +81,7 @@ function playView() {
       }),
       h('p', { className: 'hint' }, 'Draws new teams. The clock starts when you start a game.'),
     ], [
-      last && h('section', {}, h('h2', {}, 'Last game'), gameCard(last)),
+      last && h('section', {}, h('h2', {}, 'Last session'), sessionCard(last)),
       table,
     ]);
   }
@@ -227,6 +227,9 @@ function statsView() {
   const years = [...new Set([thisYear, ...data.games.map(yearOf)])].sort((a, b) => b - a);
   const games = data.games.filter(g => (!year || yearOf(g) === year) && (!statsAt || g.location === statsAt));
   const s = summary(games);
+  // A session still being played would drag the averages down.
+  const open = !sessionIsOver(data, Date.now());
+  const p = sessionSummary(groupSessions(open ? games.filter(g => g.start < data.session.start) : games));
   const tile = (label, value) => h('div', { className: 'tile' }, h('dt', {}, label), h('dd', {}, value));
   const filter = (label, field, options, value, onPick) => h('label', { className: 'location' }, label,
     h('select', { 'data-field': field, onchange: e => { onPick(e.target.value); render(); } },
@@ -242,9 +245,14 @@ function statsView() {
     ] : [h('p', { className: 'hint' }, 'No games here yet.')], [
       games.length > 0 && h('dl', { className: 'tiles' },
         tile('Games played', String(s.games)),
-        tile('Average length', formatClock(s.avgLength)),
+        tile('Average game length', formatClock(s.avgLength)),
         tile('Average winning score', one(s.avgWinning)),
         tile('Average losing score', one(s.avgLosing))),
+      p.sessions > 0 && h('section', {}, h('h2', {}, 'Sessions'), h('dl', { className: 'tiles' },
+        tile('Sessions played', String(p.sessions)),
+        tile('Average session length', formatDuration(p.avgLength)),
+        tile('Games per session', one(p.avgGames)),
+        tile('Break between games', p.avgBreak === null ? '–' : formatDuration(p.avgBreak)))),
       balanceView(year || thisYear),
     ]),
   ];
@@ -296,6 +304,22 @@ function gameCard(game, actions) {
     h('p', { className: 'meta' }, h('span', {}, `${when}, ${formatClock(game.end - game.start)}`), actions ?? null));
 }
 
+// How a session came out: wins for each team, then every score in order.
+function sessionCard(s) {
+  const lead = s.wins[1] > s.wins[0] ? 1 : 0;
+  const day = new Date(s.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const score = g => {
+    const side = g.teams[0].includes(s.teams[lead][0]) ? 0 : 1;
+    return `${g.score[side]}–${g.score[1 - side]}`;
+  };
+  const wins = n => `${n} ${n === 1 ? 'win' : 'wins'}`;
+  return h('article', { className: 'session' },
+    [lead, 1 - lead].map(t => h('p', { className: s.wins[t] > s.wins[1 - t] ? 'line won' : 'line' },
+      h('span', {}, teamName(s.teams[t])), h('span', {}, wins(s.wins[t])))),
+    h('p', { className: 'scoreline' }, s.games.map(g => h('span', {}, score(g)))),
+    h('p', { className: 'recap' }, [day, locationName(s.location), `${s.games.length} ${s.games.length === 1 ? 'game' : 'games'} in ${formatDuration(s.end - s.start)}`].filter(Boolean).join(', ')));
+}
+
 function historyView() {
   if (editing) {
     return [h('div', { className: 'lead only' },
@@ -321,8 +345,10 @@ function historyView() {
     cloud && localGames().length > 0 && h('section', { className: 'notice' },
       h('p', {}, `This phone has ${localGames().length} ${localGames().length === 1 ? 'game' : 'games'} saved from before sharing.`),
       button('Add them to the shared games', 'btn small', shareLocal)),
-    h('div', { className: 'games' }, [...data.games].reverse().map(g =>
-      gameCard(g, button('Edit', 'link', () => { editing = gameToDraft(g); render(); })))),
+    ...groupSessions(data.games).reverse().map(s => h('section', { className: 'by-session' },
+      sessionCard(s),
+      h('div', { className: 'games' }, [...s.games].reverse().map(g =>
+        gameCard(g, button('Edit', 'link', () => { editing = gameToDraft(g); render(); })))))),
   ], [
     h('section', {},
       h('h2', {}, 'Backup'),

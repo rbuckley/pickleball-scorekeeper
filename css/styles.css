@@ -124,6 +124,12 @@ thead th { color: var(--dim); font-size: 13px; font-weight: 600; white-space: no
 .line { display: flex; justify-content: space-between; gap: 12px; font: 600 23px/1.25 var(--score); color: var(--dim); overflow-wrap: anywhere; }
 .line.won { font-weight: 700; color: var(--ink); }
 .line span:last-child { flex: none; }
+.session { background: var(--court); color: #fff; border-radius: 12px; padding: 12px 14px; }
+.session .line { color: #fff; font-weight: 600; }
+.session .line.won { font-weight: 700; color: var(--ball); }
+.scoreline { display: flex; flex-wrap: wrap; gap: 4px 14px; font: 600 20px/1.3 var(--score); font-variant-numeric: tabular-nums; margin-top: 6px; }
+.recap { font-size: 14px; margin-top: 4px; }
+.by-session + .by-session { margin-top: 16px; }
 .where { color: var(--dim); font-size: 14px; margin-top: 4px; }
 .meta { display: flex; justify-content: space-between; align-items: center; color: var(--dim); font-size: 14px; margin-top: 2px; }
 .notice { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }

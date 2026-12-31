@@ -98,6 +98,8 @@ const errors = [];
   await z.b('End session').click();
   await a.b('Play').click();
   await a.b('Start session').waitFor();
+  await a.page.getByText('Last session').waitFor();
+  assert.match(await a.page.locator('.session').innerText(), /1 win[\s\S]*1 win[\s\S]*LA Fenix, 2 games/);
   await a.shot(9);
   assert.equal(await place(a), 'LA Fenix');   // last place played
   await a.b('Start session').click();
@@ -150,7 +152,7 @@ const errors = [];
   await a.b(before[1]).click();
   await a.b('Save changes').click();
   await z.b('Games').click();
-  await z.page.getByText('Palm Springs').waitFor();
+  await z.page.getByText('Palm Springs', { exact: true }).waitFor();
   await a.b('Sign out').click();
   await a.b('Sign in').waitFor();
   assert.deepEqual(errors, []);
