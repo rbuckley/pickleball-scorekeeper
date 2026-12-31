@@ -38,10 +38,10 @@ const errors = [];
     };
   };
 
-  // A phone with a game logged before sharing, using a hand-added "player 1".
+  // A phone with a game logged before sharing, using a hand-added "rob".
   const seed = JSON.stringify({
     version: 1,
-    players: [{ id: 'old', name: 'player 1' }, { id: 'p2', name: 'Player 2' }, { id: 'p3', name: 'Player 3' }, { id: 'p4', name: 'Player 4' }],
+    players: [{ id: 'old', name: 'rob' }, { id: 'p2', name: 'Pete' }, { id: 'p3', name: 'Kevin' }, { id: 'p4', name: 'Matt' }],
     games: [{ id: 'old1', start: 1000, end: 601000, teams: [['old', 'p2'], ['p3', 'p4']], score: [11, 3] }], live: null,
   });
   const [a, z, x] = await Promise.all([phone('a', seed), phone('z'), phone('x')]);
