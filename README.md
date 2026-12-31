@@ -13,6 +13,9 @@ works offline once loaded.
   the teams played last. A session left open ends after six quiet hours.
 - **Stats**: for all locations or one: averages, this year's team rotation, and win/loss, win % and
   average margin for each player and pair.
+- **Player rankings**: an Elo rating replayed from all games. Everyone starts at
+  1500 and a team is rated at its average. Partners gain or lose the same:
+  32 x sqrt(margin / 5) x (1 - the winners' expected chance of winning).
 - **Games**: every game, with edit and delete, plus backup and restore.
 
 ## Where games are stored

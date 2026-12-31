@@ -1,5 +1,5 @@
 import {
-  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, draftToGame, gameToDraft, winnerOf,
+  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, ratings, draftToGame, gameToDraft, winnerOf,
   toDocs, summary, playerRecords, teamRecords, normalize, merge, formatClock,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
@@ -197,6 +197,7 @@ function statsView() {
   const tile = (label, value) => h('div', { className: 'tile' }, h('dt', {}, label), h('dd', {}, value));
   return [
     h('h1', {}, 'Stats'),
+    rankingView(),
     h('label', { className: 'location' }, 'Location',
       h('select', { 'data-field': 'location', onchange: e => { statsAt = e.target.value; render(); } },
         [{ id: '', name: 'All locations' }, ...locations].map(l => h('option', { value: l.id, selected: l.id === statsAt }, l.name)))),
@@ -209,6 +210,17 @@ function statsView() {
     recordTable('Teams', 'Team', teamRecords(games))] : [h('p', { className: 'hint' }, 'No games here yet.')]),
     balanceView(),
   ];
+}
+
+function rankingView() {
+  const signed = n => (n === null ? '–' : n > 0 ? `+${n}` : String(n).replace('-', '−'));
+  return h('section', {}, h('h2', {}, 'Player rankings'), h('table', {},
+    h('thead', {}, h('tr', {}, ['Player', 'Rating', 'Last game'].map(t => h('th', { scope: 'col' }, t)))),
+    h('tbody', {}, ratings(data.games, data.players).map(r => h('tr', {},
+      h('th', { scope: 'row' }, `${r.rank}. ${nameOf(r.id)}`),
+      h('td', {}, String(r.rating)),
+      h('td', {}, signed(r.change)))))),
+  h('p', { className: 'hint' }, 'Everyone starts at 1500. Beating a stronger team, or winning by more, earns more points. Counts every game at every location.'));
 }
 
 function balanceView() {

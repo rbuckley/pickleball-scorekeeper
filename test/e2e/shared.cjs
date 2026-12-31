@@ -108,12 +108,18 @@ const errors = [];
   await a.shot(4);
   await a.b('Stats').click();
   assert.equal(await a.page.locator('table').first().locator('tbody tr').count(), 4);
+  const ranking = p => p.page.locator('table').first().innerText();
+  const ranked = await ranking(a);
+  assert.match(ranked, /1\. /);
+  await z.b('Stats').click();
+  assert.equal(await ranking(z), ranked);
   const count = () => a.page.locator('.tile dd').first().textContent();
   assert.equal(await count(), '3');
   await a.page.getByLabel('Location').selectOption('Palm Springs');
   await a.page.getByText('No games here yet.').waitFor();
   await a.page.getByLabel('Location').selectOption('LA Fenix');
   assert.equal(await count(), '2');   // the older game has no location
+  assert.equal(await ranking(a), ranked);   // the filter doesn't change ratings
   await a.shot(5);
 
   // Correct the teams of a saved game.
@@ -128,6 +134,7 @@ const errors = [];
   await a.b(before[2]).click();
   await a.b(before[1]).click();
   await a.b('Save changes').click();
+  await z.b('Games').click();
   await z.page.getByText('Palm Springs').waitFor();
   await a.b('Sign out').click();
   await a.b('Sign in').waitFor();

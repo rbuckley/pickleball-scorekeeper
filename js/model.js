@@ -258,3 +258,31 @@ export function applyRoster(data, roster) {
   const others = data.players.filter(p => !idMap.has(p.id) && used.has(p.id));
   return { ...data, players: [...roster.map(p => ({ ...p })), ...others], games, session: mapTeams(data.session), live: mapTeams(data.live) };
 }
+
+// --- ratings -----------------------------------------------------------------
+// Elo for doubles, replayed from every game so edits and deletions carry
+// through. A team is rated at its average, and partners gain or lose the same.
+export const START_RATING = 1500;
+const STEP = 32;          // most a five-point win can move a rating
+const USUAL_MARGIN = 5;   // bigger wins move ratings more, closer ones less
+
+export function ratings(games, players) {
+  const rows = new Map(players.map(p => [p.id, { id: p.id, rating: START_RATING, change: null }]));
+  const inOrder = [...games].sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+  for (const game of inOrder) {
+    const winners = game.teams[winnerOf(game)].map(id => rows.get(id));
+    const losers = game.teams[1 - winnerOf(game)].map(id => rows.get(id));
+    if ([...winners, ...losers].some(r => !r)) continue;   // unknown player
+    const gap = (losers[0].rating + losers[1].rating - winners[0].rating - winners[1].rating) / 2;
+    const expected = 1 / (1 + 10 ** (gap / 400));
+    const margin = Math.abs(game.score[0] - game.score[1]);
+    const move = STEP * Math.sqrt(margin / USUAL_MARGIN) * (1 - expected);
+    for (const r of winners) { r.rating += move; r.change = move; }
+    for (const r of losers) { r.rating -= move; r.change = -move; }
+  }
+  // Rank on the rounded number people see, so equal ratings share a place.
+  const list = [...rows.values()]
+    .map(r => ({ ...r, rating: Math.round(r.rating), change: r.change === null ? null : Math.round(r.change) }))
+    .sort((a, b) => b.rating - a.rating);
+  return list.map(r => ({ ...r, rank: 1 + list.filter(q => q.rating > r.rating).length }));
+}
