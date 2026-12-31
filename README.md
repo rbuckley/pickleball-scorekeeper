@@ -1,13 +1,17 @@
 # Pickleball Scorekeeper
 
-Log doubles games: **Start game** runs the clock, pick the four players while
-it runs, **Stop game**, enter the score, save. Static site, no build step, works
-offline once loaded.
+A doubles log for four regular players. **Start session** draws the teams and
+starts the first game. **Stop game**, enter the score, save, then **Start next
+game** with the same teams until **End session**. Static site, no build step,
+works offline once loaded.
 
-- **Stats**: games played, average length, average winning and losing score, and
-  win/loss, win % and average margin for each player and each pair.
+- **Players** are fixed in `js/roster.js`. Rename there; never change an id.
+- **Team draw**: four players split into teams three ways. The draw is random
+  among the splits with the fewest games this calendar year, and never repeats
+  the teams played last. A session left open ends after six quiet hours.
+- **Stats**: averages, this year's team rotation, and win/loss, win % and
+  average margin for each player and pair.
 - **Games**: every game, with edit and delete, plus backup and restore.
-- **Players**: add and rename. A player with games can't be removed.
 
 ## Where games are stored
 
@@ -32,8 +36,8 @@ app keeps separate storage from Safari.
 4. Project settings > Your apps > Web: register an app and copy its
    `firebaseConfig` object into `js/firebase-config.js`.
 
-To add or remove someone later, add or delete their user and edit the list in
-the rules.
+To replace someone later, change their user, the list in the rules, and
+`js/roster.js`.
 
 ## Development
 

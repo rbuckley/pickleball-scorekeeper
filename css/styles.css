@@ -36,8 +36,6 @@ button { cursor: pointer; touch-action: manipulation; }
 input:not([type=file]) {
   background: #fff; color: var(--ink); border: 1px solid #7b8e9b; border-radius: 10px; min-height: 48px; padding: 8px 12px; min-width: 0;
 }
-.add .row { flex-wrap: nowrap; }
-.add input { flex: 1; }
 
 .clock { font-size: clamp(64px, 24vw, 120px); font-weight: 750; line-height: 1; text-align: center; font-variant-numeric: tabular-nums; }
 
@@ -69,12 +67,9 @@ thead th { color: var(--dim); font-size: 13px; font-weight: 600; white-space: no
 .line.won { font-weight: 700; }
 .line span:last-child { flex: none; }
 .meta { display: flex; justify-content: space-between; align-items: center; color: var(--dim); font-size: 14px; margin-top: 4px; }
-.players { list-style: none; padding: 0; }
-.players li { display: flex; align-items: center; border-bottom: 1px solid var(--line); min-height: 52px; }
-.players span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 
 .tabs {
-  position: fixed; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr);
+  position: fixed; inset: auto 0 0; display: grid; grid-template-columns: repeat(3, 1fr);
   background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs button { background: none; border: 0; border-top: 4px solid transparent; min-height: 60px; font-weight: 600; color: var(--dim); }
@@ -84,3 +79,5 @@ thead th { color: var(--dim); font-size: 13px; font-weight: 600; white-space: no
 .notice { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
 .login { display: grid; gap: 14px; }
 .login label { display: grid; gap: 4px; font-weight: 600; }
+.court .name { font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.court .wins { font-size: 15px; }

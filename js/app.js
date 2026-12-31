@@ -1,8 +1,9 @@
 import {
-  emptyData, newId, newDraft, nameProblem, draftProblem, draftToGame, gameToDraft, winnerOf,
+  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, draftToGame, gameToDraft, winnerOf,
   toDocs, summary, playerRecords, teamRecords, normalize, merge, formatClock,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
+import { roster } from './roster.js';
 import { firebaseConfig } from './firebase-config.js';
 
 const view = document.getElementById('view');
@@ -15,7 +16,6 @@ let account = '';
 let offline = false;
 let tab = 'play';
 let editing = null;   // draft copy of a saved game being corrected
-let nameError = '';
 
 // --- helpers ---------------------------------------------------------------
 // Text always goes in as text nodes, so player names can't inject markup.
@@ -43,36 +43,53 @@ function commit() {
 }
 const nameOf = id => data.players.find(p => p.id === id)?.name ?? '?';
 const teamName = ids => ids.map(nameOf).join(' & ');
-const byName = () => [...data.players].sort((a, b) => a.name.localeCompare(b.name));
+const rosterIds = roster.map(p => p.id);
 const one = n => (n === null ? '–' : n.toFixed(1));
 
 // --- play ------------------------------------------------------------------
 function playView() {
-  const live = data.live;
-  if (!live) {
+  const { live, session } = data;
+  const update = () => { commit(); render(); };
+  const startGame = () => { data.live = newDraft(Date.now(), data.session.teams); update(); };
+
+  if (sessionIsOver(data, Date.now())) {
     const last = data.games.at(-1);
     return [
       h('h1', {}, 'Pickleball'),
-      button('Start game', 'btn start', () => {
-        data.live = newDraft(Date.now());
-        commit(); render();
+      button('Start session', 'btn start', () => {
+        const now = Date.now();
+        data.session = { start: now, teams: drawTeams(data.games, rosterIds, now) };
+        startGame();
       }),
+      h('p', { className: 'hint' }, 'Draws new teams and starts the first game.'),
       last && h('section', {}, h('h2', {}, 'Last game'), gameCard(last)),
     ];
   }
-  const update = () => { commit(); render(); };
+  const played = sessionGames(data.games, session);
+  if (!live) {
+    return [
+      h('h1', {}, `Game ${played.length + 1}`),
+      teamsBoard(session.teams, played),
+      button('Start next game', 'btn start', startGame),
+      button('End session', 'btn quiet', () => {
+        data.session = null;
+        update();
+      }),
+      played.length > 0 && h('section', {}, h('h2', {}, 'This session'), [...played].reverse().map(g => gameCard(g))),
+    ];
+  }
   if (live.end === null) {
     return [
-      h('h1', {}, 'Game on'),
+      h('h1', {}, `Game ${played.length + 1}`),
       h('p', { className: 'clock', id: 'clock' }, formatClock(Date.now() - live.start)),
-      teamPicker(live, update),
+      teamsBoard(live.teams, played),
       button('Stop game', 'btn stop', () => { live.end = Math.max(live.start, Date.now()); update(); }),
       button('Discard game', 'btn quiet', discardLive),
     ];
   }
   return [
     h('h1', {}, 'Final score'),
-    ...resultForm(live, update, 'Save game', () => {
+    ...resultForm(live, 'Save game', () => {
       data.games.push(draftToGame(live));
       data.live = null;
       update();
@@ -82,21 +99,25 @@ function playView() {
   ];
 }
 
+function teamsBoard(teams, played) {
+  const same = (a, b) => a.every(id => b.includes(id));
+  const wins = [0, 1].map(t => played.filter(g => same(g.teams[winnerOf(g)], teams[t])).length);
+  return h('div', { className: 'court' }, teams.map((team, t) =>
+    h('div', { className: `side side-${t}` },
+      team.map(id => h('p', { className: 'name' }, nameOf(id))),
+      played.length > 0 && h('p', { className: 'wins' }, `${wins[t]} ${wins[t] === 1 ? 'win' : 'wins'}`))));
+}
+
 function discardLive() {
   if (!confirm('Discard this game? It will not be counted.')) return;
   data.live = null;
   commit(); render();
 }
 
-// Four slots; tapping a name fills the next empty one, tapping a slot clears it.
+// For correcting a saved game: tap a name to take them out, then tap who goes in.
 function teamPicker(draft, update) {
   const picked = draft.teams.flat();
-  const full = picked.every(Boolean);
-  const assign = id => {
-    const team = draft.teams.find(t => t.includes(null));
-    if (team) team[team.indexOf(null)] = id;
-  };
-  const free = byName().filter(p => !picked.includes(p.id));
+  const free = data.players.filter(p => !picked.includes(p.id));
   return h('section', { className: 'picker' },
     h('div', { className: 'court' }, draft.teams.map((team, t) =>
       h('div', { className: `side side-${t}` },
@@ -104,31 +125,16 @@ function teamPicker(draft, update) {
         team.map((id, i) => (id
           ? button(nameOf(id), 'slot filled', () => { team[i] = null; update(); }, { 'aria-label': `Remove ${nameOf(id)} from team ${t + 1}` })
           : h('span', { className: 'slot' }, 'Open')))))),
-    full ? h('p', { className: 'hint' }, 'Tap a name to swap that player out.') : [
-      free.length > 0 && h('div', { className: 'chips' },
-        free.map(p => button(p.name, 'chip', () => { assign(p.id); update(); }))),
-      addPlayerForm(id => { assign(id); update(); }),
-    ]);
-}
-
-function addPlayerForm(onAdded) {
-  const input = h('input', { type: 'text', placeholder: 'New player', 'aria-label': 'New player name', maxLength: 30, autocomplete: 'off', autocapitalize: 'words', 'data-field': 'new-player' });
-  const message = h('p', { className: 'error', role: 'alert' });
-  return h('form', {
-    className: 'add',
-    onsubmit: e => {
-      e.preventDefault();
-      const problem = nameProblem(data.players, input.value);
-      if (problem) { message.textContent = problem; return; }
-      const player = { id: newId(), name: input.value.trim() };
-      data.players.push(player);
-      onAdded(player.id);
-    },
-  }, h('div', { className: 'row' }, input, h('button', { type: 'submit', className: 'btn small' }, 'Add')), message);
+    picked.every(Boolean) ? h('p', { className: 'hint' }, 'To change teams, tap two names to take them out, then put them back in the other order.')
+      : h('div', { className: 'chips' }, free.map(p => button(p.name, 'chip', () => {
+        const team = draft.teams.find(t => t.includes(null));
+        team[team.indexOf(null)] = p.id;
+        update();
+      }))));
 }
 
 // Shared by "just stopped" and "fix a saved game".
-function resultForm(draft, update, saveLabel, onSave) {
+function resultForm(draft, saveLabel, onSave, picker = null) {
   const status = h('p', { className: 'hint', role: 'status' });
   const saveBtn = button(saveLabel, 'btn start', () => { if (!draftProblem(draft)) onSave(); });
   const check = () => {
@@ -159,7 +165,7 @@ function resultForm(draft, update, saveLabel, onSave) {
   return [
     scores,
     h('label', { className: 'length' }, 'Game length in minutes', minutes),
-    teamPicker(draft, update),
+    picker,
     status, saveBtn,
   ];
 }
@@ -176,9 +182,19 @@ function statsView() {
       tile('Average length', formatClock(s.avgLength)),
       tile('Average winning score', one(s.avgWinning)),
       tile('Average losing score', one(s.avgLosing))),
+    balanceView(),
     recordTable('Players', 'Player', playerRecords(data.games)),
     recordTable('Teams', 'Team', teamRecords(data.games)),
   ];
+}
+
+function balanceView() {
+  const year = new Date().getFullYear();
+  return h('section', {}, h('h2', {}, `Team rotation in ${year}`), h('table', {},
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Teams'), h('th', { scope: 'col' }, 'Games'))),
+    h('tbody', {}, pairingCounts(data.games, rosterIds, year).map(p => h('tr', {},
+      h('th', { scope: 'row' }, `${teamName(p.teams[0])} vs ${teamName(p.teams[1])}`),
+      h('td', {}, String(p.games)))))));
 }
 
 function recordTable(title, first, rows) {
@@ -206,11 +222,11 @@ function historyView() {
   if (editing) {
     return [
       h('h1', {}, 'Edit game'),
-      ...resultForm(editing, render, 'Save changes', () => {
+      ...resultForm(editing, 'Save changes', () => {
         data.games = data.games.map(g => (g.id === editing.id ? draftToGame(editing) : g));
         editing = null;
         commit(); render();
-      }),
+      }, teamPicker(editing, render)),
       button('Cancel', 'btn quiet', () => { editing = null; render(); }),
       button('Delete game', 'btn quiet danger', () => {
         if (!confirm('Delete this game? This cannot be undone.')) return;
@@ -236,12 +252,17 @@ function historyView() {
         button('Save backup', 'btn small', backup),
         button('Restore backup', 'btn small', () => file.click())),
       file),
+    cloud && h('section', {},
+      h('h2', {}, 'Account'),
+      h('p', { className: 'hint' }, `Signed in as ${account}`),
+      button('Sign out', 'btn quiet', () => cloud.signOut())),
   ];
 }
 
+const localData = () => applyRoster(load().data, roster);
 const localGames = () => load().data.games;
 function shareLocal() {
-  const result = merge(data, load().data);
+  const result = merge(data, localData());
   data = result.data;
   commit();
   clearLocal();   // Firestore holds them on this device until they are sent
@@ -250,7 +271,7 @@ function shareLocal() {
 }
 
 function backup() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...data, live: null }, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...data, session: null, live: null }, null, 2)], { type: 'application/json' }));
   const d = new Date();
   const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
   h('a', { href: url, download: `pickleball-${day}.json` }).click();
@@ -264,7 +285,7 @@ async function restore(e) {
     const text = await file.text();
     let raw;
     try { raw = JSON.parse(text); } catch { throw new Error('That file is not a pickleball backup.'); }
-    const result = merge(data, normalize(raw));
+    const result = merge(data, applyRoster(normalize(raw), roster));
     data = result.data;
     showAlert(`Restored ${result.added} ${result.added === 1 ? 'game' : 'games'}.`);
     commit();
@@ -272,34 +293,6 @@ async function restore(e) {
     showAlert(err.message);
   }
   render();
-}
-
-// --- players ---------------------------------------------------------------
-function playersView() {
-  const used = new Set([...data.games, ...(data.live ? [data.live] : [])].flatMap(g => g.teams.flat()));
-  return [
-    h('h1', {}, 'Players'),
-    h('p', { className: 'error', role: 'alert' }, nameError),
-    h('ul', { className: 'players' }, byName().map(p => h('li', {},
-      h('span', {}, p.name),
-      button('Rename', 'link', () => {
-        const name = prompt('Player name', p.name);
-        if (name === null) return;
-        nameError = nameProblem(data.players, name, p.id);
-        if (!nameError) { p.name = name.trim().slice(0, 30); commit(); }
-        render();
-      }, { 'aria-label': `Rename ${p.name}` }),
-      // Someone with games stays, or those games would lose a player.
-      !used.has(p.id) && button('Remove', 'link', () => {
-        data.players = data.players.filter(q => q.id !== p.id);
-        commit(); render();
-      }, { 'aria-label': `Remove ${p.name}` })))),
-    addPlayerForm(() => { nameError = ''; commit(); render(); }),
-    cloud && h('section', {},
-      h('h2', {}, 'Account'),
-      h('p', { className: 'hint' }, `Signed in as ${account}`),
-      button('Sign out', 'btn quiet', () => cloud.signOut())),
-  ];
 }
 
 // --- login -----------------------------------------------------------------
@@ -346,7 +339,7 @@ function authMessage(err) {
 }
 
 // --- shell -----------------------------------------------------------------
-const views = { play: playView, stats: statsView, history: historyView, players: playersView };
+const views = { play: playView, stats: statsView, history: historyView };
 
 function render() {
   view.replaceChildren(...(gate ? gateView() : views[tab]()).flat().filter(Boolean));
@@ -362,7 +355,6 @@ for (const b of document.querySelectorAll('[data-tab]')) {
   b.addEventListener('click', () => {
     tab = b.dataset.tab;
     editing = null;
-    nameError = '';
     render();
     scrollTo(0, 0);
   });
@@ -378,7 +370,7 @@ setInterval(() => {
 // Data changed somewhere else: another phone, or another tab. Redraw without
 // losing what is being typed here.
 function adopt(next) {
-  data = next;
+  data = applyRoster(next, roster);
   if (editing && !data.games.some(g => g.id === editing.id)) editing = null;
   const active = document.activeElement;
   const typing = view.contains(active) && active.dataset.field ? active : null;
@@ -391,7 +383,7 @@ function adopt(next) {
 
 function openLocal() {
   const first = load();
-  data = first.data;
+  data = applyRoster(first.data, roster);
   showAlert(first.error);
   render();
   addEventListener('storage', e => {
@@ -413,7 +405,7 @@ async function openShared() {
     offline = !!state.offline;
     if (gate) { data = emptyData(); editing = null; render(); return; }
     // Our own change coming back: nothing to redraw.
-    if (before === null && JSON.stringify(toDocs(state.data)) === JSON.stringify(toDocs(data))) {
+    if (before === null && JSON.stringify(toDocs(applyRoster(state.data, roster))) === JSON.stringify(toDocs(data))) {
       document.getElementById('offline').hidden = !offline;
       return;
     }

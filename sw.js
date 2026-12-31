@@ -1,10 +1,10 @@
 // Offline support: network first, cache as the fallback. Bump the version when
 // files are added or removed.
 const PREFIX = 'pickleball-scorekeeper-';
-const CACHE = `${PREFIX}v2`;
+const CACHE = `${PREFIX}v3`;
 const ASSETS = [
   './', './index.html', './css/styles.css', './js/app.js', './js/model.js', './js/store.js',
-  './js/cloud.js', './js/firebase-config.js', './js/vendor/firebase.js',
+  './js/cloud.js', './js/firebase-config.js', './js/roster.js', './js/vendor/firebase.js',
   './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png',
 ];
 

@@ -1,17 +1,18 @@
 // Data model and stats. Pure functions: no DOM, no storage.
 //
-// data = { version, players: [{id, name}], games: [game], live: draft | null }
+// data = { version, players: [{id, name}], games: [game], session, live: draft | null }
+// session = { start, teams } | null: same teams until it ends; live is its current game
 // game = { id, start, end, teams: [[playerId, playerId], [..]], score: [n, n] }
 // A draft is a game still being filled in: slots may be null, scores ''.
 
 export const VERSION = 1;
-export const emptyData = () => ({ version: VERSION, players: [], games: [], live: null });
+export const emptyData = () => ({ version: VERSION, players: [], games: [], session: null, live: null });
 
 export const newId = () =>
   Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
-export const newDraft = start =>
-  ({ id: newId(), start, end: null, teams: [[null, null], [null, null]], score: ['', ''] });
+export const newDraft = (start, teams) =>
+  ({ id: newId(), start, end: null, teams: teams.map(t => [...t]), score: ['', ''] });
 
 const nameKey = name => name.trim().toLowerCase();
 
@@ -111,7 +112,14 @@ export function normalize(raw) {
       score: l.score.map(String),
     };
   }
-  return { version: VERSION, players, games, live };
+  const session = live && readSession(raw.session ?? { start: live.start, teams: live.teams }) || readSession(raw.session);
+  return { version: VERSION, players, games, session, live: session ? live : null };
+}
+
+function readSession(s) {
+  if (!s || !Number.isFinite(s.start) || !Array.isArray(s.teams) || s.teams.length !== 2) return null;
+  if (!s.teams.every(t => Array.isArray(t) && t.length === 2 && t.every(Boolean))) return null;
+  return { start: s.start, teams: s.teams.map(t => [...t]) };
 }
 
 // Add a backup's players and games to `data`. Nothing already here is changed
@@ -159,7 +167,11 @@ export function toDocs(data) {
   return {
     players: byId(data.players, p => ({ name: p.name })),
     games: byId(data.games, gameDoc),
-    live: data.live ? { current: { id: data.live.id, ...gameDoc(data.live) } } : {},
+    live: data.session ? { current: {
+      sessionStart: data.session.start,
+      team1: [...data.session.teams[0]], team2: [...data.session.teams[1]],
+      ...(data.live && { id: data.live.id, ...gameDoc(data.live) }),
+    } } : {},
   };
 }
 
@@ -169,8 +181,9 @@ export function fromDocs(docs) {
   const games = Object.entries(docs.games).map(([id, g]) => game(id, g)).sort((a, b) => a.start - b.start);
   const current = docs.live.current;
   // A phone that was offline can send back a live game someone else already saved.
-  const live = current && !docs.games[current.id] ? game(current.id, current) : null;
-  return { version: VERSION, players, games, live };
+  const session = current ? readSession({ start: current.sessionStart ?? current.start, teams: [current.team1, current.team2] }) : null;
+  const live = session && current.id && !docs.games[current.id] ? game(current.id, current) : null;
+  return { version: VERSION, players, games, session, live };
 }
 
 const sameDoc = (a, b) => {
@@ -188,4 +201,57 @@ export function changes(from, to) {
     for (const id of Object.keys(from[name])) if (!to[name][id]) list.push({ name, id });
   }
   return list;
+}
+
+// --- sessions ----------------------------------------------------------------
+// Four players split into two teams only three ways.
+export const pairings = ([a, b, c, d]) => [[[a, b], [c, d]], [[a, c], [b, d]], [[a, d], [b, c]]];
+
+const pairingKey = teams => teams.map(t => [...t].sort().join('+')).sort().join(' ');
+
+// Games played with each split in a calendar year.
+export function pairingCounts(games, ids, year) {
+  const count = new Map();
+  for (const g of games) {
+    if (new Date(g.start).getFullYear() !== year) continue;
+    const key = pairingKey(g.teams);
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return pairings(ids).map(teams => ({ teams, games: count.get(pairingKey(teams)) ?? 0 }));
+}
+
+// Random among the splits with the fewest games this year, never the one
+// played last. Partners even out, and teams change every session.
+export function drawTeams(games, ids, now, random = Math.random) {
+  const last = games.length ? pairingKey(games.at(-1).teams) : '';
+  const options = pairingCounts(games, ids, new Date(now).getFullYear()).filter(p => pairingKey(p.teams) !== last);
+  const fewest = Math.min(...options.map(p => p.games));
+  const pool = options.filter(p => p.games === fewest);
+  return pool[Math.floor(random() * pool.length)].teams;
+}
+
+export const sessionGames = (games, session) => games.filter(g => g.start >= session.start);
+
+// Nobody has to remember to end a session: six quiet hours ends it.
+const QUIET = 6 * 3600000;
+export function sessionIsOver(data, now) {
+  if (!data.session) return true;
+  if (data.live) return false;
+  const last = Math.max(data.session.start, ...sessionGames(data.games, data.session).map(g => g.end));
+  return now - last > QUIET;
+}
+
+// Fix the player list to the roster. Players added by hand before it existed
+// become the roster player of the same name; others stay only if they have games.
+export function applyRoster(data, roster) {
+  const idMap = new Map();
+  for (const p of data.players) {
+    const match = roster.find(q => q.id === p.id) ?? roster.find(q => nameKey(q.name) === nameKey(p.name));
+    if (match) idMap.set(p.id, match.id);
+  }
+  const mapTeams = x => x && ({ ...x, teams: x.teams.map(t => t.map(id => idMap.get(id) ?? id)) });
+  const games = data.games.map(mapTeams);
+  const used = new Set(games.flatMap(g => g.teams.flat()));
+  const others = data.players.filter(p => !idMap.has(p.id) && used.has(p.id));
+  return { ...data, players: [...roster.map(p => ({ ...p })), ...others], games, session: mapTeams(data.session), live: mapTeams(data.live) };
 }

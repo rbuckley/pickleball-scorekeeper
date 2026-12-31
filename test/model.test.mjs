@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, playerRecords, teamRecords,
   normalize, merge, formatClock, toDocs, fromDocs, changes,
+  drawTeams, pairingCounts, sessionIsOver, applyRoster,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -34,7 +35,7 @@ test('team records ignore partner order and side', () => {
 });
 
 test('a draft saves only when complete', () => {
-  const d = newDraft(0);
+  const d = newDraft(0, [[null, null], [null, null]]);
   assert.match(draftProblem(d), /two players/);
   d.teams = [['a', 'b'], ['c', 'd']];
   assert.match(draftProblem(d), /Stop/);
@@ -89,15 +90,21 @@ test('clock format', () => {
 });
 
 test('shared format round-trips and has no nested lists', () => {
-  const live = { ...newDraft(5), teams: [['a', null], [null, null]] };
-  const data = { ...emptyData(), players, games: games.map((g, i) => ({ ...g, start: i, end: i + 1 })), live };
+  const session = { start: 5, teams: [['a', 'b'], ['c', 'd']] };
+  const live = newDraft(6, session.teams);
+  const data = { ...emptyData(), players, games: games.map((g, i) => ({ ...g, start: i, end: i + 1 })), session, live };
   assert.deepEqual(fromDocs(toDocs(data)), data);
+  assert.deepEqual(normalize(JSON.parse(JSON.stringify(data))), data);
+  const between = { ...data, live: null };
+  assert.deepEqual(fromDocs(toDocs(between)), between);
   for (const d of Object.values(toDocs(data).games)) assert.ok(Object.values(d).flat().every(v => !Array.isArray(v)));
 });
 
 test('a live game already saved by someone else is dropped', () => {
-  const data = { ...emptyData(), players, games, live: { ...games[0], score: ['11', ''] } };
-  assert.equal(fromDocs(toDocs(data)).live, null);
+  const data = { ...emptyData(), players, games, session: { start: 0, teams: games[0].teams }, live: { ...games[0], score: ['11', ''] } };
+  const back = fromDocs(toDocs(data));
+  assert.equal(back.live, null);
+  assert.ok(back.session);
 });
 
 test('only differences are written', () => {
@@ -105,4 +112,47 @@ test('only differences are written', () => {
   assert.deepEqual(changes(a, a), []);
   const b = toDocs({ ...emptyData(), players, games: [{ ...games[0], score: [11, 6] }, games[1]] });
   assert.deepEqual(changes(a, b).map(c => [c.name, c.id, !!c.value]), [['games', '1', true], ['games', '3', false]]);
+});
+
+const ids = ['a', 'b', 'c', 'd'];
+const key = teams => teams.map(t => [...t].sort().join('')).sort().join('|');
+
+test('a year of sessions: teams always change, partners stay even', () => {
+  for (let run = 0; run < 50; run++) {
+    const log = [];
+    let last = '';
+    for (let s = 0; s < 60; s++) {
+      const now = new Date(2027, 0, 2 + s * 6, 9).getTime();
+      const teams = drawTeams(log, ids, now);
+      assert.notEqual(key(teams), last);
+      last = key(teams);
+      const n = 2 + Math.floor(Math.random() * 4);   // 2 to 5 games a session
+      for (let g = 0; g < n; g++) log.push({ id: `${s}-${g}`, start: now + g * MIN, end: now + g * MIN + 1, teams, score: [11, 3] });
+    }
+    const counts = pairingCounts(log, ids, 2027).map(p => p.games);
+    assert.ok(Math.max(...counts) - Math.min(...counts) <= 10, counts.join());
+  }
+});
+
+test('the first draw is random and each year starts from zero', () => {
+  const seen = new Set([0, 0.4, 0.9].map(x => key(drawTeams([], ids, Date.now(), () => x))));
+  assert.equal(seen.size, 3);
+  const old = [game('1', 'ab', 'cd', [11, 2], 10, new Date(2026, 11, 30).getTime())];
+  assert.deepEqual(pairingCounts(old, ids, 2027).map(p => p.games), [0, 0, 0]);
+  assert.deepEqual(pairingCounts(old, ids, 2026).map(p => p.games), [1, 0, 0]);
+});
+
+test('a forgotten session ends by itself, but not during a game', () => {
+  const data = { ...emptyData(), session: { start: 0, teams: [['a', 'b'], ['c', 'd']] } };
+  assert.equal(sessionIsOver(data, 60 * MIN), false);
+  assert.equal(sessionIsOver(data, 7 * 60 * MIN), true);
+  assert.equal(sessionIsOver({ ...data, live: newDraft(0, data.session.teams) }, 7 * 60 * MIN), false);
+});
+
+test('players added by hand become the roster player of the same name', () => {
+  const roster = ['A', 'B', 'C', 'New'].map((name, i) => ({ id: `p${i + 1}`, name }));
+  const data = applyRoster({ ...emptyData(), players: [...players, { id: 'x', name: 'Unused' }], games }, roster);
+  assert.deepEqual(data.games[0].teams, [['p1', 'p2'], ['p3', 'd']]);
+  assert.deepEqual(data.players.map(p => p.name), ['A', 'B', 'C', 'New', 'D']);
+  assert.deepEqual(applyRoster(data, roster), data);
 });

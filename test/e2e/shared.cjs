@@ -1,38 +1,119 @@
-const {chromium,devices}=require('playwright');const assert=require('assert');
-const cfg="export const firebaseConfig={apiKey:'demo',projectId:'demo-pb',authDomain:'x',emulator:true};";
-(async()=>{
-for(const e of ['player1@example.com','player2@example.com','stranger@example.com']){const r=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:e,password:'secret12'})});assert(r.ok)}
-const b=await chromium.launch();const errs=[];
-const phone=async(n,seed)=>{const c=await b.newContext({...devices['iPhone SE'],serviceWorkers:'block'});await c.route('**/js/firebase-config.js',r=>r.fulfill({contentType:'text/javascript',body:cfg}));if(seed)await c.addInitScript(d=>{if(!sessionStorage.s){localStorage['pickleball-scorekeeper:data']=d;sessionStorage.s=1}},seed);
-const p=await c.newPage();p.setDefaultTimeout(8000);p.on('pageerror',e=>errs.push(n+e.message));p.on('dialog',d=>d.accept());await p.goto('http://localhost:8123/');p.B=x=>p.getByRole('button',{name:x,exact:true});p.c=c;
-p.login=async(e,w='secret12')=>{await p.getByLabel('Email').fill(e);await p.getByLabel('Password').fill(w);await p.B('Sign in').click()};return p};
-const seed=JSON.stringify({version:1,players:['p','q','r','s'].map(i=>({id:i,name:i=='p'?'rob':'Old'+i})),games:[{id:'old1',start:1000,end:601000,teams:[['p','q'],['r','s']],score:[11,3]}],live:null});
-const [a,z,x]=await Promise.all([phone('a',seed),phone('z'),phone('x')]);
-await a.login('player1@example.com','wrong123');await a.getByText('Wrong email or password.').waitFor();
-await Promise.all([a.login('player1@example.com'),z.login('player2@example.com'),x.login('stranger@example.com')]);
-await x.getByText('No access').waitFor();console.log('stranger denied');
-await a.B('Start game').click();await z.locator('#clock').waitFor();console.log('live game shared');
-for(const n of ['Rob','Kai','Al']){await a.getByLabel('New player name').fill(n);await a.B('Add').click()}
-await z.getByRole('button',{name:'Remove Al from team 2'}).waitFor();
-// z typing while a changes something
-await z.getByLabel('New player name').fill('Da');await a.getByRole('button',{name:'Remove Al from team 2'}).click();await z.B('Al').waitFor();
-assert.equal(await z.getByLabel('New player name').inputValue(),'Da');assert(await z.evaluate(()=>document.activeElement.dataset.field==='new-player'));
-await z.B('Al').click();await z.getByLabel('New player name').fill('Dana');await z.B('Add').click();
-await a.getByRole('button',{name:'Remove Dana from team 2'}).waitFor();
-await a.B('Stop game').click();await z.B('Save game').waitFor();
-await z.locator('.scores input').nth(0).fill('11');await a.waitForFunction(()=>document.querySelector('.scores input').value==='11');
-await a.locator('.scores input').nth(1).pressSequentially('8');assert.equal(await a.locator('.scores input').nth(1).inputValue(),'8');
-await a.B('Save game').click();await z.B('Start game').waitFor();await z.B('Games').click();assert.equal(await z.locator('.game').count(),1);console.log('save synced');
+// Login, access rules, sessions, live sync and offline entry. See README.
+const { chromium, devices } = require('playwright');
+const assert = require('assert');
 
-// local games
-await a.B('Games').click();await a.B('Add them to the shared games').click();await z.waitForFunction(()=>document.querySelectorAll('.game').length===2);
-await a.waitForFunction(()=>document.querySelectorAll('.game').length===2&&!document.querySelector('.notice'));
-await z.B('Players').click();assert.equal(await z.getByText('rob',{exact:false}).count(),1);console.log('local games uploaded, Rob matched');
-// offline entry on z
-await z.c.setOffline(true);await z.B('Play').click();await z.B('Start game').click();for(const n of ['Rob','Al','Kai','Dana'])await z.B(n).click();await z.B('Stop game').click();
-await z.locator('.scores input').nth(0).fill('5');await z.locator('.scores input').nth(1).fill('11');await z.B('Save game').click();await z.B('Games').click();assert.equal(await z.locator('.game').count(),3);
-await a.waitForTimeout(500);assert.equal(await a.locator('.game').count(),2);
-await z.c.setOffline(false);await a.waitForFunction(()=>document.querySelectorAll('.game').length===3,null,{timeout:30000});console.log('offline game synced');
-await a.reload();await a.B('Stats').click();await a.getByText('Average length').waitFor();console.log((await a.locator('.tiles').innerText()).replace(/\n/g,' | '));
-await a.B('Players').click();await a.B('Sign out').click();await a.B('Sign in').waitFor();
-console.log('errors',errs);await b.close()})().catch(e=>{console.error(e);process.exit(1)})
+const config = "export const firebaseConfig={apiKey:'demo',projectId:'demo-pb',authDomain:'x',emulator:true};";
+const SHOTS = process.env.SHOTS;
+const errors = [];
+
+(async () => {
+  for (const email of ['player1@example.com', 'player2@example.com', 'stranger@example.com']) {
+    const r = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'secret12' }),
+    });
+    assert(r.ok, `could not create ${email}`);
+  }
+  const browser = await chromium.launch();
+  const phone = async (name, seed) => {
+    const context = await browser.newContext({ ...devices['iPhone SE'], serviceWorkers: 'block' });
+    await context.route('**/js/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: config }));
+    if (seed) await context.addInitScript(d => { if (!sessionStorage.s) { localStorage['pickleball-scorekeeper:data'] = d; sessionStorage.s = 1; } }, seed);
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
+    page.on('dialog', d => d.accept());
+    await page.goto('http://localhost:8123/');
+    const b = text => page.getByRole('button', { name: text, exact: true });
+    return {
+      page, context, b,
+      score: i => page.locator('.scores input').nth(i),
+      teams: () => page.locator('.court .name').allTextContents(),
+      games: n => page.waitForFunction(k => document.querySelectorAll('.game').length === k, n, { timeout: 30000 }),
+      shot: n => (SHOTS ? page.screenshot({ path: `${SHOTS}/s${n}.png`, fullPage: true }) : null),
+      login: async (email, password = 'secret12') => {
+        await page.getByLabel('Email').fill(email);
+        await page.getByLabel('Password').fill(password);
+        await b('Sign in').click();
+      },
+    };
+  };
+
+  // A phone with a game logged before sharing, using a hand-added "player 1".
+  const seed = JSON.stringify({
+    version: 1,
+    players: [{ id: 'old', name: 'player 1' }, { id: 'p2', name: 'Player 2' }, { id: 'p3', name: 'Player 3' }, { id: 'p4', name: 'Player 4' }],
+    games: [{ id: 'old1', start: 1000, end: 601000, teams: [['old', 'p2'], ['p3', 'p4']], score: [11, 3] }], live: null,
+  });
+  const [a, z, x] = await Promise.all([phone('a', seed), phone('z'), phone('x')]);
+  await a.login('player1@example.com', 'wrong123');
+  await a.page.getByText('Wrong email or password.').waitFor();
+  await Promise.all([a.login('player1@example.com'), z.login('player2@example.com'), x.login('stranger@example.com')]);
+  await x.page.getByText('No access').waitFor();
+
+  // One phone starts the session; the other sees the same teams and clock.
+  await a.b('Start session').click();
+  await z.page.locator('#clock').waitFor();
+  const first = await a.teams();
+  assert.equal(new Set(first).size, 4);
+  assert.deepEqual(await z.teams(), first);
+  await a.shot(1);
+
+  // Both can finish it; typing survives the other phone's changes.
+  await a.b('Stop game').click();
+  await z.score(0).fill('11');
+  await a.page.waitForFunction(() => document.querySelector('.scores input').value === '11');
+  await a.score(1).pressSequentially('8');
+  assert.equal(await a.score(1).inputValue(), '8');
+  await a.shot(2);
+  await a.b('Save game').click();
+  await z.b('Start next game').waitFor();
+  assert.deepEqual(await z.teams(), first);
+  await z.shot(3);
+
+  // Offline: next game on the same teams, saved and sent later.
+  await z.context.setOffline(true);
+  await z.b('Start next game').click();
+  assert.deepEqual(await z.teams(), first);
+  await z.b('Stop game').click();
+  await z.score(0).fill('5');
+  await z.score(1).fill('11');
+  await z.b('Save game').click();
+  await a.b('Games').click();
+  await a.games(1);
+  await z.context.setOffline(false);
+  await a.games(2);
+
+  // Ending the session on one phone ends it on both; the next draw differs.
+  await z.b('End session').click();
+  await a.b('Play').click();
+  await a.b('Start session').click();
+  const pairs = t => [[t[0], t[1]], [t[2], t[3]]].map(p => p.sort().join('+')).sort().join(' ');
+  assert.notEqual(pairs(await a.teams()), pairs(first));
+  await a.b('Discard game').click();
+  await a.b('End session').click();
+
+  // Games from before sharing join the list under the roster names.
+  await a.b('Games').click();
+  await a.b('Add them to the shared games').click();
+  await Promise.all([a.games(3), z.b('Games').click().then(() => z.games(3))]);
+  await a.shot(4);
+  await a.b('Stats').click();
+  assert.equal(await a.page.locator('table').nth(1).locator('tbody tr').count(), 4);
+  await a.shot(5);
+
+  // Correct the teams of a saved game.
+  await a.b('Games').click();
+  await a.b('Edit').first().click();
+  const before = await a.page.locator('.slot').allTextContents();
+  await a.b(`Remove ${before[1]} from team 1`).click();
+  await a.b(`Remove ${before[2]} from team 2`).click();
+  assert(await a.b('Save changes').isDisabled());
+  await a.b(before[2]).click();
+  await a.b(before[1]).click();
+  await a.b('Save changes').click();
+  await a.b('Sign out').click();
+  await a.b('Sign in').waitFor();
+  assert.deepEqual(errors, []);
+  console.log('shared e2e ok');
+  await browser.close();
+})().catch(e => { console.error(e, errors); process.exit(1); });
