@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, playerRecords, teamRecords,
-  normalize, merge, formatClock,
+  normalize, merge, formatClock, toDocs, fromDocs, changes,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -86,4 +86,23 @@ test('merge never folds two players into one', () => {
 test('clock format', () => {
   assert.equal(formatClock(65999), '1:05');
   assert.equal(formatClock(3661000), '1:01:01');
+});
+
+test('shared format round-trips and has no nested lists', () => {
+  const live = { ...newDraft(5), teams: [['a', null], [null, null]] };
+  const data = { ...emptyData(), players, games: games.map((g, i) => ({ ...g, start: i, end: i + 1 })), live };
+  assert.deepEqual(fromDocs(toDocs(data)), data);
+  for (const d of Object.values(toDocs(data).games)) assert.ok(Object.values(d).flat().every(v => !Array.isArray(v)));
+});
+
+test('a live game already saved by someone else is dropped', () => {
+  const data = { ...emptyData(), players, games, live: { ...games[0], score: ['11', ''] } };
+  assert.equal(fromDocs(toDocs(data)).live, null);
+});
+
+test('only differences are written', () => {
+  const a = toDocs({ ...emptyData(), players, games });
+  assert.deepEqual(changes(a, a), []);
+  const b = toDocs({ ...emptyData(), players, games: [{ ...games[0], score: [11, 6] }, games[1]] });
+  assert.deepEqual(changes(a, b).map(c => [c.name, c.id, !!c.value]), [['games', '1', true], ['games', '3', false]]);
 });

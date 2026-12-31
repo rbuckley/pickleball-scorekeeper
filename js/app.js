@@ -1,17 +1,21 @@
 import {
-  newId, newDraft, nameProblem, draftProblem, draftToGame, gameToDraft, winnerOf,
-  summary, playerRecords, teamRecords, normalize, merge, formatClock,
+  emptyData, newId, newDraft, nameProblem, draftProblem, draftToGame, gameToDraft, winnerOf,
+  toDocs, summary, playerRecords, teamRecords, normalize, merge, formatClock,
 } from './model.js';
-import { KEY, load, save } from './store.js';
+import { KEY, load, save, clearLocal } from './store.js';
+import { firebaseConfig } from './firebase-config.js';
 
 const view = document.getElementById('view');
 const alertBox = document.getElementById('alert');
 
-let { data, error } = load();
+let data = emptyData();
+let cloud = null;     // shared storage, or null when games stay on this device
+let gate = null;      // 'loading' | 'login' | 'denied' while there is no data to show
+let account = '';
+let offline = false;
 let tab = 'play';
 let editing = null;   // draft copy of a saved game being corrected
 let nameError = '';
-showAlert(error);
 
 // --- helpers ---------------------------------------------------------------
 // Text always goes in as text nodes, so player names can't inject markup.
@@ -33,7 +37,9 @@ function showAlert(message) {
   alertBox.hidden = !message;
 }
 function commit() {
-  if (!save(data)) showAlert('Could not save to this device. Back up your games from the Games tab.');
+  if (cloud) {
+    cloud.save(data).then(ok => { if (!ok) showAlert('That change was refused and has been undone.'); });
+  } else if (!save(data)) showAlert('Could not save to this device. Back up your games from the Games tab.');
 }
 const nameOf = id => data.players.find(p => p.id === id)?.name ?? '?';
 const teamName = ids => ids.map(nameOf).join(' & ');
@@ -106,7 +112,7 @@ function teamPicker(draft, update) {
 }
 
 function addPlayerForm(onAdded) {
-  const input = h('input', { type: 'text', placeholder: 'New player', 'aria-label': 'New player name', maxLength: 30, autocomplete: 'off', autocapitalize: 'words' });
+  const input = h('input', { type: 'text', placeholder: 'New player', 'aria-label': 'New player name', maxLength: 30, autocomplete: 'off', autocapitalize: 'words', 'data-field': 'new-player' });
   const message = h('p', { className: 'error', role: 'alert' });
   return h('form', {
     className: 'add',
@@ -135,12 +141,12 @@ function resultForm(draft, update, saveLabel, onSave) {
     h('label', { className: `side side-${t}` },
       h('span', {}, team.every(Boolean) ? teamName(team) : `Team ${t + 1}`),
       h('input', {
-        type: 'text', inputMode: 'numeric', maxLength: 2, value: draft.score[t], autocomplete: 'off',
+        type: 'text', inputMode: 'numeric', maxLength: 2, value: draft.score[t], autocomplete: 'off', 'data-field': `score-${t}`,
         oninput: e => { draft.score[t] = e.target.value; changed(); },
       }))));
   // For when nobody remembered to hit stop.
   const minutes = h('input', {
-    type: 'number', min: 0, max: 600, step: 'any', inputMode: 'decimal',
+    type: 'number', 'data-field': 'minutes', min: 0, max: 600, step: 'any', inputMode: 'decimal',
     value: String(Math.round((draft.end - draft.start) / 6000) / 10),
     oninput: e => {
       const m = e.target.valueAsNumber;
@@ -218,16 +224,29 @@ function historyView() {
   return [
     h('h1', {}, 'Games'),
     data.games.length ? null : h('p', { className: 'hint' }, 'No games yet.'),
+    cloud && localGames().length > 0 && h('section', { className: 'notice' },
+      h('p', {}, `This phone has ${localGames().length} ${localGames().length === 1 ? 'game' : 'games'} saved from before sharing.`),
+      button('Add them to the shared games', 'btn small', shareLocal)),
     [...data.games].reverse().map(g =>
       gameCard(g, button('Edit', 'link', () => { editing = gameToDraft(g); render(); }))),
     h('section', {},
       h('h2', {}, 'Backup'),
-      h('p', { className: 'hint' }, 'Games are stored only on this device. Restoring adds any missing games and keeps what is here.'),
+      h('p', { className: 'hint' }, `Games are ${cloud ? 'shared by everyone with a login' : 'stored only on this device'}. Restoring adds any missing games and keeps what is here.`),
       h('div', { className: 'row' },
         button('Save backup', 'btn small', backup),
         button('Restore backup', 'btn small', () => file.click())),
       file),
   ];
+}
+
+const localGames = () => load().data.games;
+function shareLocal() {
+  const result = merge(data, load().data);
+  data = result.data;
+  commit();
+  clearLocal();   // Firestore holds them on this device until they are sent
+  showAlert(`Added ${result.added} ${result.added === 1 ? 'game' : 'games'}.`);
+  render();
 }
 
 function backup() {
@@ -276,14 +295,63 @@ function playersView() {
         commit(); render();
       }, { 'aria-label': `Remove ${p.name}` })))),
     addPlayerForm(() => { nameError = ''; commit(); render(); }),
+    cloud && h('section', {},
+      h('h2', {}, 'Account'),
+      h('p', { className: 'hint' }, `Signed in as ${account}`),
+      button('Sign out', 'btn quiet', () => cloud.signOut())),
   ];
+}
+
+// --- login -----------------------------------------------------------------
+function gateView() {
+  if (gate === 'loading') return [h('h1', {}, 'Pickleball'), h('p', { className: 'hint', role: 'status' }, 'Loading games…')];
+  if (gate === 'denied') {
+    return [
+      h('h1', {}, 'No access'),
+      h('p', {}, `${account} is not on the list of players for this scorekeeper. Ask whoever set it up to add this address.`),
+      button('Sign out', 'btn quiet', () => cloud.signOut()),
+    ];
+  }
+  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true });
+  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const message = h('p', { className: 'error', role: 'alert' });
+  const submit = h('button', { type: 'submit', className: 'btn start' }, 'Sign in');
+  return [
+    h('h1', {}, 'Pickleball'),
+    h('form', {
+      className: 'login',
+      onsubmit: async e => {
+        e.preventDefault();
+        message.textContent = '';
+        submit.disabled = true;
+        try { await cloud.signIn(email.value, password.value); } catch (err) { message.textContent = authMessage(err); }
+        submit.disabled = false;
+      },
+    }, h('label', {}, 'Email', email), h('label', {}, 'Password', password), message, submit),
+    button('Forgot password', 'link', async () => {
+      if (!email.reportValidity()) return;
+      try {
+        await cloud.resetPassword(email.value);
+        message.textContent = 'If that address has a login, a reset email is on its way.';
+      } catch (err) { message.textContent = authMessage(err); }
+    }),
+  ];
+}
+
+function authMessage(err) {
+  if (err.code === 'auth/network-request-failed') return 'No connection. Signing in needs one.';
+  if (err.code === 'auth/too-many-requests') return 'Too many tries. Wait a few minutes and try again.';
+  if (/^auth\/(invalid-|wrong-password|user-not-found)/.test(err.code)) return 'Wrong email or password.';
+  return `Could not sign in (${err.code ?? err.message}).`;
 }
 
 // --- shell -----------------------------------------------------------------
 const views = { play: playView, stats: statsView, history: historyView, players: playersView };
 
 function render() {
-  view.replaceChildren(...views[tab]().flat().filter(Boolean));
+  view.replaceChildren(...(gate ? gateView() : views[tab]()).flat().filter(Boolean));
+  document.querySelector('.tabs').hidden = !!gate;
+  document.getElementById('offline').hidden = !!gate || !offline;
   for (const b of document.querySelectorAll('[data-tab]')) {
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -307,16 +375,55 @@ setInterval(() => {
   if (clock && data.live) clock.textContent = formatClock(Date.now() - data.live.start);
 }, 250);
 
-// Another tab changed the data: adopt it, or this tab would overwrite it.
-addEventListener('storage', e => {
-  if (e.key !== KEY) return;
-  ({ data, error } = load());
-  editing = null;
-  showAlert(error);
+// Data changed somewhere else: another phone, or another tab. Redraw without
+// losing what is being typed here.
+function adopt(next) {
+  data = next;
+  if (editing && !data.games.some(g => g.id === editing.id)) editing = null;
+  const active = document.activeElement;
+  const typing = view.contains(active) && active.dataset.field ? active : null;
   render();
-});
+  const field = typing && view.querySelector(`[data-field="${typing.dataset.field}"]`);
+  if (!field) return;
+  if (!field.dataset.field.startsWith('score')) field.value = typing.value;
+  field.focus();
+}
 
-render();
+function openLocal() {
+  const first = load();
+  data = first.data;
+  showAlert(first.error);
+  render();
+  addEventListener('storage', e => {
+    if (e.key !== KEY) return;
+    const { data: next, error } = load();
+    showAlert(error);
+    adopt(next);
+  });
+}
+
+async function openShared() {
+  gate = 'loading';
+  render();
+  const { openCloud } = await import('./cloud.js');
+  cloud = openCloud(firebaseConfig, state => {
+    const before = gate;
+    gate = state.gate;
+    account = state.user ?? '';
+    offline = !!state.offline;
+    if (gate) { data = emptyData(); editing = null; render(); return; }
+    // Our own change coming back: nothing to redraw.
+    if (before === null && JSON.stringify(toDocs(state.data)) === JSON.stringify(toDocs(data))) {
+      document.getElementById('offline').hidden = !offline;
+      return;
+    }
+    adopt(state.data);
+  }, showAlert);
+}
+
+if (firebaseConfig) {
+  openShared().catch(() => showAlert('Could not load. Check the connection and reload.'));
+} else openLocal();
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });

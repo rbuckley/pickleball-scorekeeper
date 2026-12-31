@@ -1,0 +1,41 @@
+rules_version = '2';
+
+// Paste this in the Firebase console (Firestore > Rules) and put the four real
+// addresses there, in lower case. Don't commit them: this repository is public.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function member() {
+      return request.auth != null && request.auth.token.email in [
+        'player1@example.com',
+        'player2@example.com',
+        'player3@example.com',
+        'player4@example.com'
+      ];
+    }
+    function pair(t) { return t is list && t.size() == 2; }
+
+    match /players/{id} {
+      allow read, delete: if member();
+      allow create, update: if member()
+        && request.resource.data.keys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+    }
+    match /games/{id} {
+      allow read, delete: if member();
+      allow create, update: if member()
+        && request.resource.data.keys().hasOnly(['start', 'end', 'team1', 'team2', 'score'])
+        && request.resource.data.start is number && request.resource.data.end is number
+        && request.resource.data.end >= request.resource.data.start
+        && pair(request.resource.data.team1) && pair(request.resource.data.team2)
+        && pair(request.resource.data.score)
+        && request.resource.data.score[0] is int && request.resource.data.score[1] is int
+        && request.resource.data.score[0] != request.resource.data.score[1];
+    }
+    // The game being played now, shared by everyone.
+    match /live/{id} {
+      allow read: if member();
+      allow write: if member() && id == 'current';
+    }
+  }
+}

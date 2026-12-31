@@ -19,3 +19,8 @@ export function load() {
 export function save(data) {
   try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch { return false; }
 }
+
+// Once this phone's own games have been copied to the shared list.
+export function clearLocal() {
+  try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
+}

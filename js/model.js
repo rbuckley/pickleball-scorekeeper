@@ -149,3 +149,43 @@ export function formatClock(ms) {
   const m = Math.floor(s / 60) % 60;
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
+
+// --- shared storage format ---------------------------------------------------
+// { players: {id: doc}, games: {id: doc}, live: {current?: doc} }. Firestore
+// can't hold lists inside lists, so each team is its own field.
+export function toDocs(data) {
+  const byId = (list, doc) => Object.fromEntries(list.map(x => [x.id, doc(x)]));
+  const gameDoc = g => ({ start: g.start, end: g.end, team1: [...g.teams[0]], team2: [...g.teams[1]], score: [...g.score] });
+  return {
+    players: byId(data.players, p => ({ name: p.name })),
+    games: byId(data.games, gameDoc),
+    live: data.live ? { current: { id: data.live.id, ...gameDoc(data.live) } } : {},
+  };
+}
+
+export function fromDocs(docs) {
+  const players = Object.entries(docs.players).map(([id, p]) => ({ id, name: p.name }));
+  const game = (id, g) => ({ id, start: g.start, end: g.end, teams: [[...g.team1], [...g.team2]], score: [...g.score] });
+  const games = Object.entries(docs.games).map(([id, g]) => game(id, g)).sort((a, b) => a.start - b.start);
+  const current = docs.live.current;
+  // A phone that was offline can send back a live game someone else already saved.
+  const live = current && !docs.games[current.id] ? game(current.id, current) : null;
+  return { version: VERSION, players, games, live };
+}
+
+const sameDoc = (a, b) => {
+  const flat = d => JSON.stringify(Object.keys(d).sort().map(k => [k, d[k]]));
+  return !!a && !!b && flat(a) === flat(b);
+};
+
+// Writes that turn `from` into `to`. No value means delete.
+export function changes(from, to) {
+  const list = [];
+  for (const name of ['players', 'games', 'live']) {
+    for (const [id, value] of Object.entries(to[name])) {
+      if (!sameDoc(from[name][id], value)) list.push({ name, id, value });
+    }
+    for (const id of Object.keys(from[name])) if (!to[name][id]) list.push({ name, id });
+  }
+  return list;
+}
