@@ -18,6 +18,8 @@ works offline once loaded.
   Equal results share a rank. Also averages, team records, sessions and team
   rotation. Each game stores its session's id; for games older than that, a new
   session starts when the teams change or after six hours.
+- **Play**, during a session: standings for the session, and the year's
+  standings with places and Rally gained or lost since the session began.
 - **Games**: every game, with edit and delete, plus backup and restore.
 
 ## Where games are stored

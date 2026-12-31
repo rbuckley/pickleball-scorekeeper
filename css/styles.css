@@ -118,6 +118,10 @@ tbody td { font: 600 21px/1.2 var(--score); }
 tbody th { font: 700 21px/1.2 var(--score); }
 th:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 thead th { color: var(--dim); font-size: 13px; font-weight: 600; white-space: normal; vertical-align: bottom; }
+.up { color: #15613f; }
+.down { color: var(--red); }
+th .up, th .down { font-size: 17px; white-space: nowrap; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .games { display: grid; gap: 12px; }
 .games:empty { display: none; }
 .game { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }

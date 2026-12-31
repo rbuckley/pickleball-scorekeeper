@@ -342,3 +342,14 @@ export function standings(games, players) {
   list.sort(order);
   return list.map(r => ({ ...r, rank: 1 + list.filter(q => order(q, r) < 0).length }));
 }
+
+// Standings plus what the `recent` games did to them: places gained and Rally
+// gained since before those games. Null for a player with no earlier games.
+export function standingsWithChange(games, recent, players) {
+  const skip = new Set(recent.map(g => g.id));
+  const before = new Map(standings(games.filter(g => !skip.has(g.id)), players).map(r => [r.id, r]));
+  return standings(games, players).map(r => {
+    const old = before.get(r.id);
+    return { ...r, rankChange: old.games ? old.rank - r.rank : null, rallyChange: old.games ? r.rally - old.rally : null };
+  });
+}

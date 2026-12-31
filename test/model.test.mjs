@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, teamRecords,
   normalize, merge, formatClock, toDocs, fromDocs, changes, draftToGame, gameToDraft,
-  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings, groupSessions, sessionSummary, formatDuration, canScramble,
+  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings, standingsWithChange, groupSessions, sessionSummary, formatDuration, canScramble,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -237,4 +237,17 @@ test('scramble is offered once after a game, never mid-game', () => {
   const drawn = drawTeams(data.games, ids, MIN);
   assert.notEqual(key(drawn), key(teams));
   assert.equal(canScramble({ ...data, session: { ...data.session, teams: drawn } }), false);
+});
+
+test('standings show what a session changed', () => {
+  const before = [game('1', 'ab', 'cd', [11, 1]), game('2', 'ab', 'cd', [11, 10])];
+  const recent = [3, 4, 5].map(i => game(String(i), 'cd', 'ab', [11, 0]));
+  const by = Object.fromEntries(standingsWithChange([...before, ...recent], recent, players).map(r => [r.id, r]));
+  assert.deepEqual([by.c.rank, by.c.rankChange, by.a.rank, by.a.rankChange], [1, 2, 3, -2]);
+  assert.ok(by.c.rallyChange > 0 && by.a.rallyChange < 0);
+  assert.ok(Math.abs(by.c.rallyChange + by.a.rallyChange) < 1e-6);   // one side's gain is the other's loss
+  // First session of the year: nothing to compare with.
+  assert.deepEqual(standingsWithChange(recent, recent, players).map(r => [r.rankChange, r.rallyChange]), Array(4).fill([null, null]));
+  // No games yet this session: nobody has moved.
+  assert.ok(standingsWithChange(before, [], players).every(r => r.rankChange === 0 && r.rallyChange === 0));
 });

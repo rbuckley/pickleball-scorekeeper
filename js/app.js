@@ -1,5 +1,5 @@
 import {
-  emptyData, newDraft, newId, canScramble, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, yearOf, draftToGame, gameToDraft, winnerOf,
+  emptyData, newDraft, newId, canScramble, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, standingsWithChange, yearOf, draftToGame, gameToDraft, winnerOf,
   toDocs, summary, teamRecords, normalize, merge, formatClock, formatDuration, groupSessions, sessionSummary,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
@@ -62,7 +62,7 @@ function playView() {
   const startGame = () => { data.live = newDraft(Date.now(), data.session.teams); update(); };
 
   const thisYear = data.games.filter(g => yearOf(g) === new Date().getFullYear());
-  const table = thisYear.length > 0 && standingsView(thisYear, true);
+  const yearTable = recent => thisYear.length > 0 && progressView(thisYear, recent);
 
   if (sessionIsOver(data, Date.now())) {
     const last = groupSessions(data.games).at(-1);
@@ -82,14 +82,15 @@ function playView() {
       h('p', { className: 'hint' }, 'Draws new teams. The clock starts when you start a game.'),
     ], [
       last && h('section', {}, h('h2', {}, 'Last session'), sessionCard(last)),
-      table,
+      yearTable(last ? last.games : []),
     ]);
   }
   const played = sessionGames(data.games, session);
   const place = () => locationPicker(session.location, id => { session.location = id; update(); });
   const rail = [
-    played.length > 0 && h('section', {}, h('h2', {}, 'This session'), [...played].reverse().map(g => gameCard(g))),
-    table,
+    played.length > 0 && standingsView(played, 'Session standings'),
+    yearTable(played),
+    played.length > 0 && h('section', {}, h('h2', {}, 'Games this session'), [...played].reverse().map(g => gameCard(g))),
   ];
   if (!live) {
     return columns([
@@ -265,10 +266,37 @@ function statsView() {
 
 const signed = n => (n > 0 ? `+${n.toFixed(1)}` : n.toFixed(1).replace('-', '−'));
 
-function standingsView(games, brief = false) {
+// The roster, plus anyone else with a game in the list.
+function playersIn(games) {
   const played = new Set(games.flatMap(g => g.teams.flat()));
-  const players = data.players.filter(p => rosterIds.includes(p.id) || played.has(p.id));
-  return h('section', {}, h('h2', {}, brief ? `${new Date().getFullYear()} standings` : 'Standings'), h('table', {},
+  return data.players.filter(p => rosterIds.includes(p.id) || played.has(p.id));
+}
+
+// The year so far, with what the latest session has changed.
+function progressView(games, recent) {
+  const rows = standingsWithChange(games, recent, playersIn(games));
+  const places = n => (n ? h('span', { className: n > 0 ? 'up' : 'down' },
+    h('span', { 'aria-hidden': 'true' }, `${n > 0 ? '▲' : '▼'}${Math.abs(n)}`),
+    h('span', { className: 'sr' }, `${n > 0 ? 'up' : 'down'} ${Math.abs(n)}`)) : null);
+  const rally = n => {
+    const shown = n === null ? 0 : Number(n.toFixed(1));
+    return h('td', { className: shown > 0 ? 'up' : shown < 0 ? 'down' : '' }, n === null ? '–' : shown ? signed(shown) : '0.0');
+  };
+  const compared = rows.some(r => r.rallyChange !== null) && recent.length > 0;
+  return h('section', {}, h('h2', {}, `${new Date().getFullYear()} standings`), h('table', {},
+    h('thead', {}, h('tr', {}, ['Player', 'Pts', 'W–L', 'Rally', compared && 'Change'].filter(Boolean).map(t => h('th', { scope: 'col' }, t)))),
+    h('tbody', {}, rows.map(r => h('tr', {},
+      h('th', { scope: 'row' }, `${r.rank}. ${nameOf(r.id)} `, compared && places(r.rankChange)),
+      h('td', {}, String(r.points)),
+      h('td', {}, `${r.points}–${r.losses}`),
+      h('td', {}, one(r.rally)),
+      compared && rally(r.rallyChange))))),
+  compared && h('p', { className: 'hint' }, `Arrows show places moved, and Change shows Rally gained or lost, ${sessionIsOver(data, Date.now()) ? 'over the last session' : 'since this session began'}.`));
+}
+
+function standingsView(games, brief = '') {
+  const players = playersIn(games);
+  return h('section', {}, h('h2', {}, brief || 'Standings'), h('table', {},
     h('thead', {}, h('tr', {}, ['Player', 'Pts', 'W–L', 'Rally', 'Avg margin'].map(t => h('th', { scope: 'col' }, t)))),
     h('tbody', {}, standings(games, players).map(r => h('tr', {},
       h('th', { scope: 'row' }, `${r.rank}. ${nameOf(r.id)}`),
