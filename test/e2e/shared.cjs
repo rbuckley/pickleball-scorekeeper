@@ -98,6 +98,7 @@ const errors = [];
   await z.b('End session').click();
   await a.b('Play').click();
   await a.b('Start session').waitFor();
+  await a.shot(9);
   assert.equal(await place(a), 'LA Fenix');   // last place played
   await a.b('Start session').click();
   const pairs = t => [[t[0], t[1]], [t[2], t[3]]].map(p => p.sort().join('+')).sort().join(' ');

@@ -8,17 +8,21 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <header class="bar">
+    <p class="brand"><img src="ball.svg" alt="" width="30" height="30">Pickleball</p>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" data-tab="play">Play</button>
+      <button type="button" data-tab="stats">Stats</button>
+      <button type="button" data-tab="history">Games</button>
+    </nav>
+  </header>
   <p id="alert" class="alert" role="alert" hidden></p>
   <p id="offline" class="offline" role="status" hidden>No connection. Changes will be shared when it returns.</p>
   <main id="view"></main>
-  <nav class="tabs" aria-label="Sections">
-    <button type="button" data-tab="play">Play</button>
-    <button type="button" data-tab="stats">Stats</button>
-    <button type="button" data-tab="history">Games</button>
-  </nav>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@ let gate = null;      // 'loading' | 'login' | 'denied' while there is no data t
 let account = '';
 let offline = false;
 let tab = 'play';
+let justDrew = false; // animate the names once, right after a draw
 let startAt = '';     // location picked for the next session, before it starts
 let statsYear = null;  // null follows the calendar, 0 is all years
 let statsAt = '';     // location the stats are limited to, or '' for all
@@ -30,7 +31,7 @@ function h(tag, props = {}, ...children) {
     else if (k in el) el[k] = v;
     else el.setAttribute(k, v);
   }
-  el.append(...children.flat().filter(c => c !== null && c !== false && c !== ''));
+  el.append(...children.flat().filter(c => c != null && c !== false && c !== ''));
   return el;
 }
 const button = (label, className, onclick, props = {}) =>
@@ -51,64 +52,89 @@ const locationName = id => locations.find(l => l.id === id)?.name ?? '';
 const rosterIds = roster.map(p => p.id);
 const one = n => (n === null ? '–' : n.toFixed(1));
 
+// Two columns on a wide screen, one after the other on a phone.
+const columns = (lead, rail) => [h('div', { className: 'lead' }, ...lead), h('aside', { className: 'rail' }, ...rail)];
+
 // --- play ------------------------------------------------------------------
 function playView() {
   const { live, session } = data;
   const update = () => { commit(); render(); };
   const startGame = () => { data.live = newDraft(Date.now(), data.session.teams); update(); };
 
+  const thisYear = data.games.filter(g => yearOf(g) === new Date().getFullYear());
+  const table = thisYear.length > 0 && standingsView(thisYear, true);
+
   if (sessionIsOver(data, Date.now())) {
     const last = data.games.at(-1);
     // Wherever you last played, until someone picks another place.
     const place = startAt || data.games.findLast(g => locationName(g.location))?.location || locations[0].id;
-    return [
-      h('h1', {}, 'Pickleball'),
+    return columns([
+      h('h1', {}, 'New session'),
+      court([['?', '?'], ['?', '?']].map(t => t.map(() => h('span', { className: 'unknown', 'aria-hidden': 'true' }, '?')))),
       locationPicker(place, id => { startAt = id; }),
       button('Start session', 'btn start', () => {
         const now = Date.now();
         data.session = { start: now, teams: drawTeams(data.games, rosterIds, now), location: startAt || place };
         startAt = '';
+        justDrew = true;
         update();
       }),
       h('p', { className: 'hint' }, 'Draws new teams. The clock starts when you start a game.'),
+    ], [
       last && h('section', {}, h('h2', {}, 'Last game'), gameCard(last)),
-    ];
+      table,
+    ]);
   }
   const played = sessionGames(data.games, session);
   const place = () => locationPicker(session.location, id => { session.location = id; update(); });
+  const rail = [
+    played.length > 0 && h('section', {}, h('h2', {}, 'This session'), [...played].reverse().map(g => gameCard(g))),
+    table,
+  ];
   if (!live) {
-    return [
+    return columns([
       h('h1', {}, `Game ${played.length + 1}`),
       teamsBoard(session.teams, played),
-      place(),
       button('Start next game', 'btn start', startGame),
+      place(),
       button('End session', 'btn quiet', () => {
         data.session = null;
         update();
       }),
-      played.length > 0 && h('section', {}, h('h2', {}, 'This session'), [...played].reverse().map(g => gameCard(g))),
-    ];
+    ], rail);
   }
   if (live.end === null) {
-    return [
+    return columns([
       h('h1', {}, `Game ${played.length + 1}`),
       h('p', { className: 'clock', id: 'clock' }, formatClock(Date.now() - live.start)),
       teamsBoard(live.teams, played),
       button('Stop game', 'btn stop', () => { live.end = Math.max(live.start, Date.now()); update(); }),
       place(),
       button('Discard game', 'btn quiet', discardLive),
-    ];
+    ], rail);
   }
-  return [
+  return columns([
     h('h1', {}, 'Final score'),
     ...resultForm(live, 'Save game', () => {
       data.games.push(draftToGame({ ...live, location: session.location }));
       data.live = null;
       update();
     }),
-    button('Resume game', 'btn quiet', () => { live.end = null; update(); }),
-    button('Discard game', 'btn quiet', discardLive),
-  ];
+    h('div', { className: 'pair' },
+      button('Resume game', 'btn quiet', () => { live.end = null; update(); }),
+      button('Discard game', 'btn quiet', discardLive)),
+  ], rail);
+}
+
+// A court from above: two service boxes and a kitchen on each side of the net.
+// `sides` is what stands in each service box; `under` goes below each half.
+function court(sides, under = null) {
+  return h('div', { className: justDrew ? 'court drawn' : 'court' },
+    h('div', { className: 'surface' }, sides.map((boxes, t) =>
+      h('div', { className: `half half-${t}` },
+        h('div', { className: 'boxes' }, boxes.map(b => h('div', { className: 'box' }, b))),
+        h('div', { className: 'kitchen', 'aria-hidden': 'true' }, h('span', {}, 'Kitchen'))))),
+    under && h('div', { className: 'under' }, under));
 }
 
 function locationPicker(value, onPick) {
@@ -122,10 +148,13 @@ function locationPicker(value, onPick) {
 function teamsBoard(teams, played) {
   const same = (a, b) => a.every(id => b.includes(id));
   const wins = [0, 1].map(t => played.filter(g => same(g.teams[winnerOf(g)], teams[t])).length);
-  return h('div', { className: 'court' }, teams.map((team, t) =>
-    h('div', { className: `side side-${t}` },
-      team.map(id => h('p', { className: 'name' }, nameOf(id))),
-      played.length > 0 && h('p', { className: 'wins' }, `${wins[t]} ${wins[t] === 1 ? 'win' : 'wins'}`))));
+  const board = court(
+    teams.map(team => team.map(id => h('p', { className: 'name' }, nameOf(id)))),
+    played.length > 0 && wins.map(n => h('p', { className: 'wins' },
+      h('span', { className: 'balls', 'aria-hidden': 'true' }, Array.from({ length: n }, () => h('i'))),
+      `${n} ${n === 1 ? 'win' : 'wins'}`)));
+  justDrew = false;
+  return board;
 }
 
 function discardLive() {
@@ -139,12 +168,11 @@ function teamPicker(draft, update) {
   const picked = draft.teams.flat();
   const free = data.players.filter(p => !picked.includes(p.id));
   return h('section', { className: 'picker' },
-    h('div', { className: 'court' }, draft.teams.map((team, t) =>
-      h('div', { className: `side side-${t}` },
-        h('h2', {}, `Team ${t + 1}`),
+    h('h2', {}, 'Teams'),
+    court(draft.teams.map((team, t) =>
         team.map((id, i) => (id
           ? button(nameOf(id), 'slot filled', () => { team[i] = null; update(); }, { 'aria-label': `Remove ${nameOf(id)} from team ${t + 1}` })
-          : h('span', { className: 'slot' }, 'Open')))))),
+          : h('span', { className: 'slot' }, 'Open'))))),
     picked.every(Boolean) ? h('p', { className: 'hint' }, 'To change teams, tap two names to take them out, then put them back in the other order.')
       : h('div', { className: 'chips' }, free.map(p => button(p.name, 'chip', () => {
         const team = draft.teams.find(t => t.includes(null));
@@ -164,11 +192,12 @@ function resultForm(draft, saveLabel, onSave, picker = []) {
   };
   const changed = () => { if (draft === data.live) commit(); check(); };
   const scores = h('div', { className: 'scores' }, draft.teams.map((team, t) =>
-    h('label', { className: `side side-${t}` },
+    h('label', {},
       h('span', {}, team.every(Boolean) ? teamName(team) : `Team ${t + 1}`),
       h('input', {
         type: 'text', inputMode: 'numeric', maxLength: 2, value: draft.score[t], autocomplete: 'off', 'data-field': `score-${t}`,
         oninput: e => { draft.score[t] = e.target.value; changed(); },
+        onkeydown: e => { if (e.key === 'Enter') saveBtn.click(); },
       }))));
   // For when nobody remembered to hit stop.
   const minutes = h('input', {
@@ -202,30 +231,31 @@ function statsView() {
   const filter = (label, field, options, value, onPick) => h('label', { className: 'location' }, label,
     h('select', { 'data-field': field, onchange: e => { onPick(e.target.value); render(); } },
       options.map(o => h('option', { value: String(o.id), selected: o.id === value }, o.name))));
-  return [
-    h('h1', {}, 'Stats'),
-    h('div', { className: 'filters' },
+  const filters = h('div', { className: 'filters' },
       filter('Year', 'year', [...years.map(y => ({ id: y, name: String(y) })), { id: 0, name: 'All years' }], year, v => { statsYear = Number(v); }),
-      filter('Location', 'location', [{ id: '', name: 'All locations' }, ...locations], statsAt, v => { statsAt = v; })),
-    ...(games.length ? [
+      filter('Location', 'location', [{ id: '', name: 'All locations' }, ...locations], statsAt, v => { statsAt = v; }));
+  return [
+    h('div', { className: 'heading' }, h('h1', {}, 'Stats'), filters),
+    ...columns(games.length ? [
       standingsView(games),
-      h('dl', { className: 'tiles' },
+      teamsTable(teamRecords(games)),
+    ] : [h('p', { className: 'hint' }, 'No games here yet.')], [
+      games.length > 0 && h('dl', { className: 'tiles' },
         tile('Games played', String(s.games)),
         tile('Average length', formatClock(s.avgLength)),
         tile('Average winning score', one(s.avgWinning)),
         tile('Average losing score', one(s.avgLosing))),
-      teamsTable(teamRecords(games)),
-    ] : [h('p', { className: 'hint' }, 'No games here yet.')]),
-    balanceView(year || thisYear),
+      balanceView(year || thisYear),
+    ]),
   ];
 }
 
 const signed = n => (n > 0 ? `+${n.toFixed(1)}` : n.toFixed(1).replace('-', '−'));
 
-function standingsView(games) {
+function standingsView(games, brief = false) {
   const played = new Set(games.flatMap(g => g.teams.flat()));
   const players = data.players.filter(p => rosterIds.includes(p.id) || played.has(p.id));
-  return h('section', {}, h('h2', {}, 'Standings'), h('table', {},
+  return h('section', {}, h('h2', {}, brief ? `${new Date().getFullYear()} standings` : 'Standings'), h('table', {},
     h('thead', {}, h('tr', {}, ['Player', 'Pts', 'W–L', 'Rally', 'Avg margin'].map(t => h('th', { scope: 'col' }, t)))),
     h('tbody', {}, standings(games, players).map(r => h('tr', {},
       h('th', { scope: 'row' }, `${r.rank}. ${nameOf(r.id)}`),
@@ -233,7 +263,7 @@ function standingsView(games) {
       h('td', {}, `${r.points}–${r.losses}`),
       h('td', {}, one(r.rally)),
       h('td', {}, r.margin === null ? '–' : signed(r.margin)))))),
-  h('p', { className: 'hint' }, 'A win is 1 point. Rally breaks ties: each game is worth 50 for a win plus 50 × your share of the points, averaged.'));
+  !brief && h('p', { className: 'hint' }, 'A win is 1 point. Rally breaks ties: each game is worth 50 for a win plus 50 × your share of the points, averaged.'));
 }
 
 function balanceView(year) {
@@ -268,7 +298,7 @@ function gameCard(game, actions) {
 
 function historyView() {
   if (editing) {
-    return [
+    return [h('div', { className: 'lead only' },
       h('h1', {}, 'Edit game'),
       ...resultForm(editing, 'Save changes', () => {
         data.games = data.games.map(g => (g.id === editing.id ? draftToGame(editing) : g));
@@ -282,17 +312,18 @@ function historyView() {
         editing = null;
         commit(); render();
       }),
-    ];
+    )];
   }
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
-  return [
+  return columns([
     h('h1', {}, 'Games'),
     data.games.length ? null : h('p', { className: 'hint' }, 'No games yet.'),
     cloud && localGames().length > 0 && h('section', { className: 'notice' },
       h('p', {}, `This phone has ${localGames().length} ${localGames().length === 1 ? 'game' : 'games'} saved from before sharing.`),
       button('Add them to the shared games', 'btn small', shareLocal)),
-    [...data.games].reverse().map(g =>
-      gameCard(g, button('Edit', 'link', () => { editing = gameToDraft(g); render(); }))),
+    h('div', { className: 'games' }, [...data.games].reverse().map(g =>
+      gameCard(g, button('Edit', 'link', () => { editing = gameToDraft(g); render(); })))),
+  ], [
     h('section', {},
       h('h2', {}, 'Backup'),
       h('p', { className: 'hint' }, `Games are ${cloud ? 'shared by everyone with a login' : 'stored only on this device'}. Restoring adds any missing games and keeps what is here.`),
@@ -304,7 +335,7 @@ function historyView() {
       h('h2', {}, 'Account'),
       h('p', { className: 'hint' }, `Signed in as ${account}`),
       button('Sign out', 'btn quiet', () => cloud.signOut())),
-  ];
+  ]);
 }
 
 const localData = () => applyRoster(load().data, roster);
@@ -345,20 +376,20 @@ async function restore(e) {
 
 // --- login -----------------------------------------------------------------
 function gateView() {
-  if (gate === 'loading') return [h('h1', {}, 'Pickleball'), h('p', { className: 'hint', role: 'status' }, 'Loading games…')];
+  if (gate === 'loading') return [h('p', { className: 'loading', role: 'status' }, 'Loading games…')];
   if (gate === 'denied') {
-    return [
+    return [h('div', { className: 'lead only' },
       h('h1', {}, 'No access'),
       h('p', {}, `${account} is not on the list of players for this scorekeeper. Ask whoever set it up to add this address.`),
       button('Sign out', 'btn quiet', () => cloud.signOut()),
-    ];
+    )];
   }
   const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const message = h('p', { className: 'error', role: 'alert' });
   const submit = h('button', { type: 'submit', className: 'btn start' }, 'Sign in');
-  return [
-    h('h1', {}, 'Pickleball'),
+  return [h('div', { className: 'lead only' },
+    h('h1', {}, 'Sign in'),
     h('form', {
       className: 'login',
       onsubmit: async e => {
@@ -376,7 +407,7 @@ function gateView() {
         message.textContent = 'If that address has a login, a reset email is on its way.';
       } catch (err) { message.textContent = authMessage(err); }
     }),
-  ];
+  )];
 }
 
 function authMessage(err) {
