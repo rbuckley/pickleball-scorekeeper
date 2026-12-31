@@ -24,7 +24,7 @@ service cloud.firestore {
     match /games/{id} {
       allow read, delete: if member();
       allow create, update: if member()
-        && request.resource.data.keys().hasOnly(['start', 'end', 'team1', 'team2', 'score', 'location'])
+        && request.resource.data.keys().hasOnly(['start', 'end', 'team1', 'team2', 'score', 'location', 'session'])
         && request.resource.data.start is number && request.resource.data.end is number
         && request.resource.data.end >= request.resource.data.start
         && pair(request.resource.data.team1) && pair(request.resource.data.team2)

@@ -1,5 +1,5 @@
 import {
-  emptyData, newDraft, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, yearOf, draftToGame, gameToDraft, winnerOf,
+  emptyData, newDraft, newId, canScramble, draftProblem, drawTeams, pairingCounts, sessionGames, sessionIsOver, applyRoster, standings, yearOf, draftToGame, gameToDraft, winnerOf,
   toDocs, summary, teamRecords, normalize, merge, formatClock, formatDuration, groupSessions, sessionSummary,
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
@@ -74,7 +74,7 @@ function playView() {
       locationPicker(place, id => { startAt = id; }),
       button('Start session', 'btn start', () => {
         const now = Date.now();
-        data.session = { start: now, teams: drawTeams(data.games, rosterIds, now), location: startAt || place };
+        data.session = { id: newId(), start: now, teams: drawTeams(data.games, rosterIds, now), location: startAt || place };
         startAt = '';
         justDrew = true;
         update();
@@ -96,6 +96,11 @@ function playView() {
       h('h1', {}, `Game ${played.length + 1}`),
       teamsBoard(session.teams, played),
       button('Start next game', 'btn start', startGame),
+      canScramble(data) && button('Scramble teams', 'btn quiet', () => {
+        session.teams = drawTeams(data.games, rosterIds, Date.now());
+        justDrew = true;
+        update();
+      }),
       place(),
       button('End session', 'btn quiet', () => {
         data.session = null;
@@ -116,7 +121,7 @@ function playView() {
   return columns([
     h('h1', {}, 'Final score'),
     ...resultForm(live, 'Save game', () => {
-      data.games.push(draftToGame({ ...live, location: session.location }));
+      data.games.push(draftToGame({ ...live, location: session.location, session: session.id }));
       data.live = null;
       update();
     }),
@@ -304,7 +309,8 @@ function gameCard(game, actions) {
     h('p', { className: 'meta' }, h('span', {}, `${when}, ${formatClock(game.end - game.start)}`), actions ?? null));
 }
 
-// How a session came out: wins for each team, then every score in order.
+// How a session came out: wins for each team and every score in order, or wins
+// for each player if the teams were scrambled.
 function sessionCard(s) {
   const lead = s.wins[1] > s.wins[0] ? 1 : 0;
   const day = new Date(s.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -314,10 +320,13 @@ function sessionCard(s) {
   };
   const wins = n => `${n} ${n === 1 ? 'win' : 'wins'}`;
   return h('article', { className: 'session' },
-    [lead, 1 - lead].map(t => h('p', { className: s.wins[t] > s.wins[1 - t] ? 'line won' : 'line' },
-      h('span', {}, teamName(s.teams[t])), h('span', {}, wins(s.wins[t])))),
-    h('p', { className: 'scoreline' }, s.games.map(g => h('span', {}, score(g)))),
-    h('p', { className: 'recap' }, [day, locationName(s.location), `${s.games.length} ${s.games.length === 1 ? 'game' : 'games'} in ${formatDuration(s.end - s.start)}`].filter(Boolean).join(', ')));
+    s.scrambled
+      ? [...s.playerWins].sort((a, b) => b[1] - a[1]).map(([id, n], i, all) => h('p', { className: n === all[0][1] && n > all.at(-1)[1] ? 'line won' : 'line' },
+        h('span', {}, nameOf(id)), h('span', {}, wins(n))))
+      : [lead, 1 - lead].map(t => h('p', { className: s.wins[t] > s.wins[1 - t] ? 'line won' : 'line' },
+        h('span', {}, teamName(s.teams[t])), h('span', {}, wins(s.wins[t])))),
+    !s.scrambled && h('p', { className: 'scoreline' }, s.games.map(g => h('span', {}, score(g)))),
+    h('p', { className: 'recap' }, [day, locationName(s.location), `${s.games.length} ${s.games.length === 1 ? 'game' : 'games'} in ${formatDuration(s.end - s.start)}`, s.scrambled && 'teams scrambled'].filter(Boolean).join(', ')));
 }
 
 function historyView() {

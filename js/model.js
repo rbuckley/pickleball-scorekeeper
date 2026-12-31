@@ -1,8 +1,8 @@
 // Data model and stats. Pure functions: no DOM, no storage.
 //
 // data = { version, players: [{id, name}], games: [game], session, live: draft | null }
-// session = { start, teams, location? } | null: same teams until it ends; live is its current game
-// game = { id, start, end, teams: [[playerId, playerId], [..]], score: [n, n], location? }
+// session = { id?, start, teams, location? } | null: teams are for the next or current game, which is live
+// game = { id, start, end, teams: [[playerId, playerId], [..]], score: [n, n], location?, session? }
 // A draft is a game still being filled in: slots may be null, scores ''.
 
 export const VERSION = 1;
@@ -25,8 +25,10 @@ export function nameProblem(players, name, exceptId = null) {
   return '';
 }
 
-// Older games have no location. Leave the key out: Firestore refuses undefined.
-const withLocation = (x, location) => (typeof location === 'string' && location ? { ...x, location } : x);
+// Older games lack a location or session id. Leave the key out: Firestore
+// refuses undefined.
+const withText = (x, extra) => ({ ...x, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => typeof v === 'string' && v)) });
+const gameExtras = g => ({ location: g.location, session: g.session });
 
 const isScore = n => Number.isInteger(n) && n >= 0 && n <= 99;
 export const parseScore = s => (/^\d{1,2}$/.test(String(s).trim()) ? Number(s) : null);
@@ -42,7 +44,7 @@ export function draftProblem(draft) {
 }
 
 export const draftToGame = d =>
-  withLocation({ id: d.id, start: d.start, end: d.end, teams: d.teams.map(t => [...t]), score: d.score.map(parseScore) }, d.location);
+  withText({ id: d.id, start: d.start, end: d.end, teams: d.teams.map(t => [...t]), score: d.score.map(parseScore) }, gameExtras(d));
 
 export const gameToDraft = g => ({ ...g, teams: g.teams.map(t => [...t]), score: g.score.map(String) });
 
@@ -101,7 +103,7 @@ export function normalize(raw) {
     const okTime = Number.isFinite(g?.start) && Number.isFinite(g?.end) && g.end >= g.start;
     if (!okTeams || !okScore || !okTime || typeof g.id !== 'string' || gameIds.has(g.id)) bad('games');
     gameIds.add(g.id);
-    return withLocation({ id: g.id, start: g.start, end: g.end, teams: g.teams.map(t => [...t]), score: [...g.score] }, g.location);
+    return withText({ id: g.id, start: g.start, end: g.end, teams: g.teams.map(t => [...t]), score: [...g.score] }, gameExtras(g));
   });
   let live = null;
   const l = raw.live;
@@ -121,7 +123,7 @@ export function normalize(raw) {
 function readSession(s) {
   if (!s || !Number.isFinite(s.start) || !Array.isArray(s.teams) || s.teams.length !== 2) return null;
   if (!s.teams.every(t => Array.isArray(t) && t.length === 2 && t.every(Boolean))) return null;
-  return withLocation({ start: s.start, teams: s.teams.map(t => [...t]) }, s.location);
+  return withText({ start: s.start, teams: s.teams.map(t => [...t]) }, { id: s.id, location: s.location });
 }
 
 // Add a backup's players and games to `data`. Nothing already here is changed
@@ -176,22 +178,22 @@ export function toDocs(data) {
   const gameDoc = g => ({ start: g.start, end: g.end, team1: [...g.teams[0]], team2: [...g.teams[1]], score: [...g.score] });
   return {
     players: byId(data.players, p => ({ name: p.name })),
-    games: byId(data.games, g => withLocation(gameDoc(g), g.location)),
-    live: data.session ? { current: withLocation({
+    games: byId(data.games, g => withText(gameDoc(g), gameExtras(g))),
+    live: data.session ? { current: withText({
       sessionStart: data.session.start,
       team1: [...data.session.teams[0]], team2: [...data.session.teams[1]],
       ...(data.live && { id: data.live.id, ...gameDoc(data.live) }),
-    }, data.session.location) } : {},
+    }, { location: data.session.location, sessionId: data.session.id }) } : {},
   };
 }
 
 export function fromDocs(docs) {
   const players = Object.entries(docs.players).map(([id, p]) => ({ id, name: p.name }));
   const game = (id, g) => ({ id, start: g.start, end: g.end, teams: [[...g.team1], [...g.team2]], score: [...g.score] });
-  const games = Object.entries(docs.games).map(([id, g]) => withLocation(game(id, g), g.location)).sort((a, b) => a.start - b.start);
+  const games = Object.entries(docs.games).map(([id, g]) => withText(game(id, g), gameExtras(g))).sort((a, b) => a.start - b.start);
   const current = docs.live.current;
   // A phone that was offline can send back a live game someone else already saved.
-  const session = current ? readSession({ start: current.sessionStart ?? current.start, teams: [current.team1, current.team2], location: current.location }) : null;
+  const session = current ? readSession({ start: current.sessionStart ?? current.start, teams: [current.team1, current.team2], location: current.location, id: current.sessionId }) : null;
   const live = session && current.id && !docs.games[current.id] ? game(current.id, current) : null;
   return { version: VERSION, players, games, session, live };
 }
@@ -231,13 +233,20 @@ export function pairingCounts(games, ids, year) {
 }
 
 // Random among the splits with the fewest games this year, never the one
-// played last. Partners even out, and teams change every session.
+// played last. Partners even out, and every draw changes the teams.
 export function drawTeams(games, ids, now, random = Math.random) {
   const last = games.length ? pairingKey(games.at(-1).teams) : '';
   const options = pairingCounts(games, ids, new Date(now).getFullYear()).filter(p => pairingKey(p.teams) !== last);
   const fewest = Math.min(...options.map(p => p.games));
   const pool = options.filter(p => p.games === fewest);
   return pool[Math.floor(random() * pool.length)].teams;
+}
+
+// Teams can be redrawn between games once the current ones have played, so
+// nobody can keep drawing until they like the result.
+export function canScramble(data) {
+  const last = data.session && sessionGames(data.games, data.session).at(-1);
+  return !!last && !data.live && pairingKey(last.teams) === pairingKey(data.session.teams);
 }
 
 export const sessionGames = (games, session) => games.filter(g => g.start >= session.start);
@@ -251,21 +260,25 @@ export function sessionIsOver(data, now) {
   return now - last > QUIET;
 }
 
-// Games don't record their session, but it shows: the teams change every
-// session, and a six-hour gap always ends one. Runs from the first game's start
-// to the last game's end.
+// Games carry their session's id. Older ones don't, but it shows: teams changed
+// every session then, and a six-hour gap always ended one. A session runs from
+// its first game's start to its last game's end.
 export function groupSessions(games) {
   const list = [];
   for (const game of [...games].sort((a, b) => a.start - b.start)) {
     let s = list.at(-1);
-    if (!s || pairingKey(s.teams) !== pairingKey(game.teams) || game.start - s.end > QUIET) {
-      s = { start: game.start, end: game.end, teams: game.teams, games: [], wins: [0, 0], playing: 0 };
+    const same = s && (s.id || game.session ? s.id === game.session
+      : pairingKey(s.teams) === pairingKey(game.teams) && game.start - s.end <= QUIET);
+    if (!same) {
+      s = { id: game.session, start: game.start, end: game.end, teams: game.teams, scrambled: false, games: [], wins: [0, 0], playerWins: new Map() };
       list.push(s);
     }
     s.games.push(game);
     s.end = Math.max(s.end, game.end);
-    s.playing += game.end - game.start;
-    s.wins[s.teams[0].includes(game.teams[winnerOf(game)][0]) ? 0 : 1]++;
+    s.scrambled ||= pairingKey(s.teams) !== pairingKey(game.teams);
+    const winners = game.teams[winnerOf(game)];
+    if (!s.scrambled) s.wins[s.teams[0].includes(winners[0]) ? 0 : 1]++;
+    for (const id of game.teams.flat()) s.playerWins.set(id, (s.playerWins.get(id) ?? 0) + (winners.includes(id) ? 1 : 0));
     if (game.location) s.location = game.location;
   }
   return list;

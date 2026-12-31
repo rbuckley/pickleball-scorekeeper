@@ -105,14 +105,36 @@ const errors = [];
   await a.b('Start session').click();
   const pairs = t => [[t[0], t[1]], [t[2], t[3]]].map(p => p.sort().join('+')).sort().join(' ');
   assert.notEqual(pairs(await a.teams()), pairs(first));
-  await a.b('Start next game').click();
-  await a.b('Discard game').click();
+
+  // Scramble: offered after a game, redraws on both phones, same session.
+  const playGame = async () => {
+    await a.b('Start next game').click();
+    await a.b('Stop game').click();
+    await a.score(0).fill('11');
+    await a.score(1).fill('4');
+    await a.b('Save game').click();
+    await a.b('Start next game').waitFor();
+  };
+  assert.equal(await a.b('Scramble teams').count(), 0);
+  await playGame();
+  const second = await a.teams();
+  await a.shot(10);
+  await a.b('Scramble teams').click();
+  const third = await a.teams();
+  assert.notEqual(pairs(third), pairs(second));
+  assert.equal(await a.b('Scramble teams').count(), 0);
+  await z.b('Play').click();
+  await z.page.waitForFunction(n => [...document.querySelectorAll('.court .name')].map(e => e.textContent).join() === n, third.join());
+  await playGame();
   await a.b('End session').click();
+  await a.page.getByText('teams scrambled').waitFor();
+  assert.match(await a.page.locator('.session').innerText(), /2 games in .*teams scrambled/);
+  await a.shot(11);
 
   // Games from before sharing join the list under the roster names.
   await a.b('Games').click();
   await a.b('Add them to the shared games').click();
-  await Promise.all([a.games(3), z.b('Games').click().then(() => z.games(3))]);
+  await Promise.all([a.games(5), z.b('Games').click().then(() => z.games(5))]);
   await a.shot(4);
   await a.b('Stats').click();
   assert.equal(await a.page.locator('table').first().locator('tbody tr').count(), 4);
@@ -123,16 +145,16 @@ const errors = [];
   await z.b('Stats').click();
   assert.equal(await ranking(z), ranked);
   const count = () => a.page.locator('.tile dd').first().textContent();
-  assert.equal(await count(), '2');   // the 1970 game is not this year's
+  assert.equal(await count(), '4');   // the 1970 game is not this year's
   await a.page.getByLabel('Year').selectOption('All years');
-  assert.equal(await count(), '3');
+  assert.equal(await count(), '5');
   await a.page.getByLabel('Year').selectOption('1970');
   assert.equal(await count(), '1');
   await a.page.getByLabel('Year').selectOption('All years');
   await a.page.getByLabel('Location').selectOption('Palm Springs');
   await a.page.getByText('No games here yet.').waitFor();
   await a.page.getByLabel('Location').selectOption('LA Fenix');
-  assert.equal(await count(), '2');   // the older game has no location
+  assert.equal(await count(), '4');   // the older game has no location
   await a.page.getByLabel('Location').selectOption('South Bay Tennis Center');
   await a.shot(7);
   await a.page.getByLabel('Location').selectOption('LA Fenix');

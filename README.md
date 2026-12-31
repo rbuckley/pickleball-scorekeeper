@@ -2,7 +2,8 @@
 
 A doubles log for four regular players. **Start session** draws the teams.
 **Start next game** runs the clock; **Stop game**, enter the score, save, and
-repeat with the same teams until **End session**. Static site, no build step,
+repeat until **End session**. **Scramble teams**, offered after a game, redraws
+them without ending the session. Static site, no build step,
 works offline once loaded.
 
 - **Players** are fixed in `js/roster.js`. Rename there; never change an id.
@@ -15,8 +16,8 @@ works offline once loaded.
   Standings give each winner 1 point. Rally breaks ties: a game is worth 50 for
   a win plus 50 x your team's share of the points, averaged over your games.
   Equal results share a rank. Also averages, team records, sessions and team
-  rotation. Sessions are worked out from the games: a new one starts when the
-  teams change or after six hours.
+  rotation. Each game stores its session's id; for games older than that, a new
+  session starts when the teams change or after six hours.
 - **Games**: every game, with edit and delete, plus backup and restore.
 
 ## Where games are stored

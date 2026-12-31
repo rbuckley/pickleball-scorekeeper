@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, teamRecords,
   normalize, merge, formatClock, toDocs, fromDocs, changes, draftToGame, gameToDraft,
-  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings, groupSessions, sessionSummary, formatDuration,
+  drawTeams, pairingCounts, sessionIsOver, applyRoster, standings, groupSessions, sessionSummary, formatDuration, canScramble,
 } from '../js/model.js';
 
 const MIN = 60000;
@@ -96,8 +96,8 @@ test('shared format round-trips and has no nested lists', () => {
 });
 
 test('locations survive storage, sharing and editing; older games have none', () => {
-  const at = { ...games[0], location: 'fenix' };
-  const session = { start: 5, teams: [['a', 'b'], ['c', 'd']], location: 'sbtc' };
+  const at = { ...games[0], location: 'fenix', session: 's1' };
+  const session = { id: 's2', start: 5, teams: [['a', 'b'], ['c', 'd']], location: 'sbtc' };
   const data = { ...emptyData(), players, games: [at, { ...games[1], start: 1 }], session, live: newDraft(6, session.teams) };
   assert.deepEqual(fromDocs(toDocs(data)), data);
   assert.deepEqual(normalize(JSON.parse(JSON.stringify(data))), data);
@@ -209,4 +209,32 @@ test('sessions are found from the games', () => {
 
 test('duration format', () => {
   assert.deepEqual([0, 45, 60, 95].map(m => formatDuration(m * MIN)), ['0 min', '45 min', '1 h', '1 h 35 min']);
+});
+
+test('stored session ids decide the grouping, even with scrambled teams', () => {
+  const H = 60 * MIN;
+  const at = (id, t1, t2, start, session) => ({ ...game(id, t1, t2, [11, 5], 10, start), ...(session && { session }) });
+  const found = groupSessions([
+    at('1', 'ab', 'cd', 0),                 // before ids: worked out
+    at('2', 'ab', 'cd', 20 * MIN),
+    at('3', 'ab', 'cd', 1 * H, 's1'),       // same teams, but its own session
+    at('4', 'ac', 'bd', 2 * H, 's1'),       // scrambled
+    at('5', 'ac', 'bd', 9 * H, 's1'),       // long gap, still the same session
+    at('6', 'ac', 'bd', 10 * H, 's2'),
+  ]);
+  assert.deepEqual(found.map(s => s.games.map(g => g.id).join('')), ['12', '345', '6']);
+  assert.deepEqual(found.map(s => s.scrambled), [false, true, false]);
+  assert.deepEqual(Object.fromEntries(found[1].playerWins), { a: 3, b: 1, c: 2, d: 0 });
+});
+
+test('scramble is offered once after a game, never mid-game', () => {
+  const teams = [['a', 'b'], ['c', 'd']];
+  const data = { ...emptyData(), games: [], session: { id: 's', start: 0, teams } };
+  assert.equal(canScramble(data), false);                                    // nothing played yet
+  data.games = [game('1', 'ab', 'cd', [11, 5], 10, 5)];
+  assert.equal(canScramble(data), true);
+  assert.equal(canScramble({ ...data, live: newDraft(9, teams) }), false);
+  const drawn = drawTeams(data.games, ids, MIN);
+  assert.notEqual(key(drawn), key(teams));
+  assert.equal(canScramble({ ...data, session: { ...data.session, teams: drawn } }), false);
 });
