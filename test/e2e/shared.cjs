@@ -51,8 +51,13 @@ const errors = [];
   await x.page.getByText('No access').waitFor();
 
   // One phone starts the session; the other sees the same teams and clock.
+  const place = p => p.page.getByLabel('Location').locator('option:checked').textContent();
+  assert.equal(await place(a), 'South Bay Tennis Center');
+  await a.page.getByLabel('Location').selectOption('LA Fenix');
+  await a.shot(0);
   await a.b('Start session').click();
   await z.page.locator('#clock').waitFor();
+  assert.equal(await place(z), 'LA Fenix');
   const first = await a.teams();
   assert.equal(new Set(first).size, 4);
   assert.deepEqual(await z.teams(), first);
@@ -83,9 +88,13 @@ const errors = [];
   await z.context.setOffline(false);
   await a.games(2);
 
+  assert.deepEqual(await a.page.locator('.where').allTextContents(), ['LA Fenix', 'LA Fenix']);
+
   // Ending the session on one phone ends it on both; the next draw differs.
   await z.b('End session').click();
   await a.b('Play').click();
+  await a.b('Start session').waitFor();
+  assert.equal(await place(a), 'LA Fenix');   // last place played
   await a.b('Start session').click();
   const pairs = t => [[t[0], t[1]], [t[2], t[3]]].map(p => p.sort().join('+')).sort().join(' ');
   assert.notEqual(pairs(await a.teams()), pairs(first));
@@ -104,6 +113,8 @@ const errors = [];
   // Correct the teams of a saved game.
   await a.b('Games').click();
   await a.b('Edit').first().click();
+  await a.page.getByLabel('Location').selectOption('Palm Springs');
+  await a.shot(6);
   const before = await a.page.locator('.slot').allTextContents();
   await a.b(`Remove ${before[1]} from team 1`).click();
   await a.b(`Remove ${before[2]} from team 2`).click();
@@ -111,6 +122,7 @@ const errors = [];
   await a.b(before[2]).click();
   await a.b(before[1]).click();
   await a.b('Save changes').click();
+  await z.page.getByText('Palm Springs').waitFor();
   await a.b('Sign out').click();
   await a.b('Sign in').waitFor();
   assert.deepEqual(errors, []);

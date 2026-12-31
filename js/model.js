@@ -1,8 +1,8 @@
 // Data model and stats. Pure functions: no DOM, no storage.
 //
 // data = { version, players: [{id, name}], games: [game], session, live: draft | null }
-// session = { start, teams } | null: same teams until it ends; live is its current game
-// game = { id, start, end, teams: [[playerId, playerId], [..]], score: [n, n] }
+// session = { start, teams, location? } | null: same teams until it ends; live is its current game
+// game = { id, start, end, teams: [[playerId, playerId], [..]], score: [n, n], location? }
 // A draft is a game still being filled in: slots may be null, scores ''.
 
 export const VERSION = 1;
@@ -25,6 +25,9 @@ export function nameProblem(players, name, exceptId = null) {
   return '';
 }
 
+// Older games have no location. Leave the key out: Firestore refuses undefined.
+const withLocation = (x, location) => (typeof location === 'string' && location ? { ...x, location } : x);
+
 const isScore = n => Number.isInteger(n) && n >= 0 && n <= 99;
 export const parseScore = s => (/^\d{1,2}$/.test(String(s).trim()) ? Number(s) : null);
 
@@ -39,7 +42,7 @@ export function draftProblem(draft) {
 }
 
 export const draftToGame = d =>
-  ({ id: d.id, start: d.start, end: d.end, teams: d.teams.map(t => [...t]), score: d.score.map(parseScore) });
+  withLocation({ id: d.id, start: d.start, end: d.end, teams: d.teams.map(t => [...t]), score: d.score.map(parseScore) }, d.location);
 
 export const gameToDraft = g => ({ ...g, teams: g.teams.map(t => [...t]), score: g.score.map(String) });
 
@@ -99,7 +102,7 @@ export function normalize(raw) {
     const okTime = Number.isFinite(g?.start) && Number.isFinite(g?.end) && g.end >= g.start;
     if (!okTeams || !okScore || !okTime || typeof g.id !== 'string' || gameIds.has(g.id)) bad('games');
     gameIds.add(g.id);
-    return { id: g.id, start: g.start, end: g.end, teams: g.teams.map(t => [...t]), score: [...g.score] };
+    return withLocation({ id: g.id, start: g.start, end: g.end, teams: g.teams.map(t => [...t]), score: [...g.score] }, g.location);
   });
   let live = null;
   const l = raw.live;
@@ -119,7 +122,7 @@ export function normalize(raw) {
 function readSession(s) {
   if (!s || !Number.isFinite(s.start) || !Array.isArray(s.teams) || s.teams.length !== 2) return null;
   if (!s.teams.every(t => Array.isArray(t) && t.length === 2 && t.every(Boolean))) return null;
-  return { start: s.start, teams: s.teams.map(t => [...t]) };
+  return withLocation({ start: s.start, teams: s.teams.map(t => [...t]) }, s.location);
 }
 
 // Add a backup's players and games to `data`. Nothing already here is changed
@@ -166,22 +169,22 @@ export function toDocs(data) {
   const gameDoc = g => ({ start: g.start, end: g.end, team1: [...g.teams[0]], team2: [...g.teams[1]], score: [...g.score] });
   return {
     players: byId(data.players, p => ({ name: p.name })),
-    games: byId(data.games, gameDoc),
-    live: data.session ? { current: {
+    games: byId(data.games, g => withLocation(gameDoc(g), g.location)),
+    live: data.session ? { current: withLocation({
       sessionStart: data.session.start,
       team1: [...data.session.teams[0]], team2: [...data.session.teams[1]],
       ...(data.live && { id: data.live.id, ...gameDoc(data.live) }),
-    } } : {},
+    }, data.session.location) } : {},
   };
 }
 
 export function fromDocs(docs) {
   const players = Object.entries(docs.players).map(([id, p]) => ({ id, name: p.name }));
   const game = (id, g) => ({ id, start: g.start, end: g.end, teams: [[...g.team1], [...g.team2]], score: [...g.score] });
-  const games = Object.entries(docs.games).map(([id, g]) => game(id, g)).sort((a, b) => a.start - b.start);
+  const games = Object.entries(docs.games).map(([id, g]) => withLocation(game(id, g), g.location)).sort((a, b) => a.start - b.start);
   const current = docs.live.current;
   // A phone that was offline can send back a live game someone else already saved.
-  const session = current ? readSession({ start: current.sessionStart ?? current.start, teams: [current.team1, current.team2] }) : null;
+  const session = current ? readSession({ start: current.sessionStart ?? current.start, teams: [current.team1, current.team2], location: current.location }) : null;
   const live = session && current.id && !docs.games[current.id] ? game(current.id, current) : null;
   return { version: VERSION, players, games, session, live };
 }

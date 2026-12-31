@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   emptyData, newDraft, nameProblem, draftProblem, summary, playerRecords, teamRecords,
-  normalize, merge, formatClock, toDocs, fromDocs, changes,
+  normalize, merge, formatClock, toDocs, fromDocs, changes, draftToGame, gameToDraft,
   drawTeams, pairingCounts, sessionIsOver, applyRoster,
 } from '../js/model.js';
 
@@ -98,6 +98,16 @@ test('shared format round-trips and has no nested lists', () => {
   const between = { ...data, live: null };
   assert.deepEqual(fromDocs(toDocs(between)), between);
   for (const d of Object.values(toDocs(data).games)) assert.ok(Object.values(d).flat().every(v => !Array.isArray(v)));
+});
+
+test('locations survive storage, sharing and editing; older games have none', () => {
+  const at = { ...games[0], location: 'fenix' };
+  const session = { start: 5, teams: [['a', 'b'], ['c', 'd']], location: 'sbtc' };
+  const data = { ...emptyData(), players, games: [at, { ...games[1], start: 1 }], session, live: newDraft(6, session.teams) };
+  assert.deepEqual(fromDocs(toDocs(data)), data);
+  assert.deepEqual(normalize(JSON.parse(JSON.stringify(data))), data);
+  assert.ok(!('location' in toDocs(data).games['2']));
+  assert.deepEqual(draftToGame(gameToDraft(at)), at);
 });
 
 test('a live game already saved by someone else is dropped', () => {

@@ -4,6 +4,7 @@ import {
 } from './model.js';
 import { KEY, load, save, clearLocal } from './store.js';
 import { roster } from './roster.js';
+import { locations } from './locations.js';
 import { firebaseConfig } from './firebase-config.js';
 
 const view = document.getElementById('view');
@@ -15,6 +16,7 @@ let gate = null;      // 'loading' | 'login' | 'denied' while there is no data t
 let account = '';
 let offline = false;
 let tab = 'play';
+let startAt = '';     // location picked for the next session, before it starts
 let editing = null;   // draft copy of a saved game being corrected
 
 // --- helpers ---------------------------------------------------------------
@@ -43,6 +45,7 @@ function commit() {
 }
 const nameOf = id => data.players.find(p => p.id === id)?.name ?? '?';
 const teamName = ids => ids.map(nameOf).join(' & ');
+const locationName = id => locations.find(l => l.id === id)?.name ?? '';
 const rosterIds = roster.map(p => p.id);
 const one = n => (n === null ? '–' : n.toFixed(1));
 
@@ -54,11 +57,15 @@ function playView() {
 
   if (sessionIsOver(data, Date.now())) {
     const last = data.games.at(-1);
+    // Wherever you last played, until someone picks another place.
+    const place = startAt || data.games.findLast(g => locationName(g.location))?.location || locations[0].id;
     return [
       h('h1', {}, 'Pickleball'),
+      locationPicker(place, id => { startAt = id; }),
       button('Start session', 'btn start', () => {
         const now = Date.now();
-        data.session = { start: now, teams: drawTeams(data.games, rosterIds, now) };
+        data.session = { start: now, teams: drawTeams(data.games, rosterIds, now), location: startAt || place };
+        startAt = '';
         startGame();
       }),
       h('p', { className: 'hint' }, 'Draws new teams and starts the first game.'),
@@ -66,10 +73,12 @@ function playView() {
     ];
   }
   const played = sessionGames(data.games, session);
+  const place = () => locationPicker(session.location, id => { session.location = id; update(); });
   if (!live) {
     return [
       h('h1', {}, `Game ${played.length + 1}`),
       teamsBoard(session.teams, played),
+      place(),
       button('Start next game', 'btn start', startGame),
       button('End session', 'btn quiet', () => {
         data.session = null;
@@ -84,19 +93,28 @@ function playView() {
       h('p', { className: 'clock', id: 'clock' }, formatClock(Date.now() - live.start)),
       teamsBoard(live.teams, played),
       button('Stop game', 'btn stop', () => { live.end = Math.max(live.start, Date.now()); update(); }),
+      place(),
       button('Discard game', 'btn quiet', discardLive),
     ];
   }
   return [
     h('h1', {}, 'Final score'),
     ...resultForm(live, 'Save game', () => {
-      data.games.push(draftToGame(live));
+      data.games.push(draftToGame({ ...live, location: session.location }));
       data.live = null;
       update();
     }),
     button('Resume game', 'btn quiet', () => { live.end = null; update(); }),
     button('Discard game', 'btn quiet', discardLive),
   ];
+}
+
+function locationPicker(value, onPick) {
+  const known = !!locationName(value);
+  return h('label', { className: 'location' }, 'Location',
+    h('select', { 'data-field': 'location', onchange: e => onPick(e.target.value) },
+      !known && h('option', { value: '', selected: true, disabled: true }, 'Not set'),
+      locations.map(l => h('option', { value: l.id, selected: l.id === value }, l.name))));
 }
 
 function teamsBoard(teams, played) {
@@ -134,7 +152,7 @@ function teamPicker(draft, update) {
 }
 
 // Shared by "just stopped" and "fix a saved game".
-function resultForm(draft, saveLabel, onSave, picker = null) {
+function resultForm(draft, saveLabel, onSave, picker = []) {
   const status = h('p', { className: 'hint', role: 'status' });
   const saveBtn = button(saveLabel, 'btn start', () => { if (!draftProblem(draft)) onSave(); });
   const check = () => {
@@ -165,7 +183,7 @@ function resultForm(draft, saveLabel, onSave, picker = null) {
   return [
     scores,
     h('label', { className: 'length' }, 'Game length in minutes', minutes),
-    picker,
+    ...picker,
     status, saveBtn,
   ];
 }
@@ -215,6 +233,7 @@ function gameCard(game, actions) {
   return h('article', { className: 'game' },
     [winner, 1 - winner].map(t => h('p', { className: t === winner ? 'line won' : 'line' },
       h('span', {}, teamName(game.teams[t])), h('span', {}, String(game.score[t])))),
+    locationName(game.location) && h('p', { className: 'where' }, locationName(game.location)),
     h('p', { className: 'meta' }, h('span', {}, `${when}, ${formatClock(game.end - game.start)}`), actions ?? null));
 }
 
@@ -226,7 +245,7 @@ function historyView() {
         data.games = data.games.map(g => (g.id === editing.id ? draftToGame(editing) : g));
         editing = null;
         commit(); render();
-      }, teamPicker(editing, render)),
+      }, [locationPicker(editing.location, id => { editing.location = id; }), teamPicker(editing, render)]),
       button('Cancel', 'btn quiet', () => { editing = null; render(); }),
       button('Delete game', 'btn quiet danger', () => {
         if (!confirm('Delete this game? This cannot be undone.')) return;
@@ -377,7 +396,7 @@ function adopt(next) {
   render();
   const field = typing && view.querySelector(`[data-field="${typing.dataset.field}"]`);
   if (!field) return;
-  if (!field.dataset.field.startsWith('score')) field.value = typing.value;
+  if (!/^(score|location)/.test(field.dataset.field)) field.value = typing.value;
   field.focus();
 }
 

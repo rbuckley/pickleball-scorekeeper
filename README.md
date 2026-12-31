@@ -6,6 +6,8 @@ game** with the same teams until **End session**. Static site, no build step,
 works offline once loaded.
 
 - **Players** are fixed in `js/roster.js`. Rename there; never change an id.
+- **Locations** are fixed in `js/locations.js`, picked per session and saved on
+  each game. The last one used is preselected.
 - **Team draw**: four players split into teams three ways. The draw is random
   among the splits with the fewest games this calendar year, and never repeats
   the teams played last. A session left open ends after six quiet hours.
